@@ -1,0 +1,316 @@
+# SUDA-Vehicle: spectral unsupervised domain adaptation for clear → cloudy vehicle recognition
+
+A clean, reproducible re-implementation of the method in
+
+> S. Feng, "A Lightweight Spectrum Unsupervised Domain Adaptation Framework for Cross-Domain
+> Vehicle Recognition," *EIECS 2025*, IEEE. doi: [10.1109/EIECS67708.2025.11283528](https://doi.org/10.1109/EIECS67708.2025.11283528)
+
+The original experiment code was lost, so this repository rebuilds the method from the paper's
+description. The spectral design (Spectrum Transformer with adversarial attention, multi-view
+spectral consistency) follows **Spectral UDA** by Zhang et al. (CVPR 2022), applied here to
+cross-weather vehicle classification with lightweight CNN backbones.
+
+## Task
+
+Train a 10-class vehicle classifier on labeled **clear-weather** images (source) and adapt it to
+**cloudy** images (target) without any target labels.
+
+Classes: bus, family sedan, fire engine, heavy truck, jeep, minibus, racing car, SUV, taxi, truck.
+
+## Methods
+
+| Method | What it does |
+|---|---|
+| `baseline` | Cross-entropy on source images only. |
+| `fda` | Fourier Domain Adaptation (Yang & Soatto, CVPR 2020): swap the centred low-frequency amplitude square (half-width `floor(min(H,W)·β)`) of each source image with a random target image; keep the source phase. Augmentation-only variant (no entropy minimisation or self-training). |
+| `suda` | (1) Split the centred amplitude spectrum into **32 radial bands**. (2) A **Spectrum Transformer** (1×1 conv → BN → ReLU → 4-head self-attention over bands → 1×1 conv → sigmoid) reads source/target band statistics and outputs a per-band mixing weight; the source image is rebuilt from the mixed amplitude and its own phase. (3) A **domain discriminator behind a gradient-reversal layer** makes features domain-invariant; its reversed gradient also flows through the mixed image into the Spectrum Transformer (adversarial spectral attention). (4) **Multi-view consistency**: two spectrally jittered views of each unlabeled target image must give the same prediction (symmetric KL). |
+
+At test time all three methods use only the plain classifier: SUDA's extra modules are
+training-only, so inference cost is identical to the baseline. The extra parameter count is
+reported in every `metrics.json` (`extra_params`).
+
+## Data
+
+`scripts/build_dataset.py` turns a folder of class subfolders into four **disjoint** splits,
+stratified per class with a fixed seed:
+
+| Split | Weather | Labels | Used for |
+|---|---|---|---|
+| `source_train` | clear | yes | training |
+| `source_val` | clear | yes | model selection |
+| `target_train` | synthetic cloudy | **no** (flat folder) | unlabeled adaptation |
+| `target_test` | synthetic cloudy | yes | final evaluation only |
+
+The cloudy domain is synthesised with the atmospheric scattering model
+`I = J·t + A·(1 − t)`, `t = exp(−k·d)` (as in Foggy Cityscapes) with a vertical depth proxy,
+plus desaturation, dimming and a slight cool tint. Per-image parameters are logged in
+`meta/weather_params.json`. Target-train labels go to `meta/` for analysis only; the training
+code never reads them.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python -m pytest -q                                   # ~1 min, runs every method on fake data
+
+# 1. build the dataset (raw_dir has one folder per class)
+python scripts/build_dataset.py --raw_dir data/raw --out_dir data/processed
+
+# 2. one run
+python scripts/train.py --method suda --backbone mobilenet_v2 --seed 0
+
+# 3. full comparison: 3 methods x 3 backbones x 3 seeds, then results.md
+bash scripts/run_all.sh
+
+# 4. FDA beta sensitivity
+bash scripts/sweep_beta.sh mobilenet_v2
+```
+
+Each run writes `runs/<method>_<backbone>_s<seed>/` with `config.json`, `train.log`,
+`history.json`, `metrics.json` (accuracy, macro-F1, per-class recall, confusion matrix),
+`confusion_target.png` and `best.pt`.
+
+Device is picked automatically (CUDA → Apple MPS → CPU). On MPS the FFT operations run on the CPU
+because complex-number support there is incomplete. Mixed precision is used on CUDA only.
+
+## Evaluation protocol
+
+- The checkpoint is chosen by **source-validation** macro-F1. Target labels are never used for
+  model or hyper-parameter selection.
+- Every setting is run with **3 seeds**; `results.md` reports mean ± sample standard deviation.
+  With a few hundred test images, differences smaller than about one standard deviation should
+  not be read as real improvements.
+
+## Results
+
+Measured on 2026-11-27 (Apple M-series, MPS). MobileNetV2 only so far; ResNet-18 and
+EfficientNet-B0 have not been run yet. Settings: `configs/default.yaml` (30 epochs, AdamW,
+cosine schedule), seeds 0/1/2, FDA β = 0.01 fixed in advance (not tuned). Checkpoints chosen by
+source-validation macro-F1. Mean ± sample std over 3 seeds; target test set = 320 images.
+
+Two target domains were built from the **same** seed-0 split (every image lands in the same split;
+only the weather effect differs), so the two tables share their source data and their baseline
+models are identical. Reproduce with `python3 experiments/launch_detached.py`
+(`experiments/run_mobilenet_v2.sh`); tables are `results_fog.md` and `results_cloudy.md`.
+
+**Fog target (`--preset fog`)**
+
+| Method | Target Acc (%) | Target Macro-F1 (%) | Source-val Acc (%) | Train time / run |
+|---|---|---|---|---|
+| baseline | 78.3 ± 2.5 | 78.3 ± 2.5 | 96.2 ± 0.0 | ~2.4 min |
+| fda (β=0.01) | **85.1 ± 1.7** | **84.6 ± 1.6** | 94.2 ± 0.4 | ~3.3 min |
+| suda | 69.2 ± 3.9 | 68.6 ± 3.2 | 95.4 ± 0.4 | ~10.4 min |
+
+**Cloudy target (`--preset cloudy`, weak shift — control)**
+
+| Method | Target Acc (%) | Target Macro-F1 (%) | Source-val Acc (%) | Train time / run |
+|---|---|---|---|---|
+| baseline | **90.3 ± 0.9** | **90.3 ± 1.0** | 96.2 ± 0.0 | ~2.4 min |
+| fda (β=0.01) | 88.3 ± 1.5 | 88.0 ± 1.5 | 96.0 ± 0.4 | ~3.2 min |
+| suda | 86.7 ± 1.7 | 86.7 ± 1.8 | 95.4 ± 0.7 | ~10.6 min |
+
+What the numbers say:
+
+- **Size of the shift.** The source-only baseline drops 5.9 points from source validation to the
+  cloudy target and 17.9 points to the fog target. Cloudy is a weak shift, fog a substantial one.
+- **Weak shift: adaptation does not help.** On cloudy, both FDA (−2.0) and SUDA (−3.6) are below
+  the baseline. With a small domain gap there is little to adapt, and the extra augmentation costs
+  some accuracy.
+- **Strong shift: FDA helps, this SUDA implementation hurts.** On fog, FDA improves on the
+  baseline by +6.8 points (about 2.7 baseline standard deviations). SUDA is 9.1 points *below* the
+  baseline and has the largest seed variance. This result is reported as measured; it has not been
+  tuned on the target set, and its cause has not been diagnosed yet.
+- **Source validation does not predict target accuracy.** The baseline has the best
+  source-validation score in both settings, yet FDA is best on the fog target. Selecting by source
+  validation is the honest protocol, but it cannot detect which method transfers best.
+- These numbers do not reproduce the paper's reported 72% → 78% gain for SUDA on MobileNetV2.
+  The data also differ from the paper's (see below), so the two are not directly comparable.
+
+The `suda` rows above are **SUDA v1**: the implementation described in *Methods*, run before any
+diagnosis. A modified version ("SUDA + IM", v2) and its results are in the section after the diagnosis.
+
+### SUDA v1 diagnosis (no target labels)
+
+`diagnostics/suda_diagnostics.py` re-runs the saved checkpoints on the **unlabeled** `target_train`
+split and reads the training logs; no model is retrained and no target class label is used.
+Outputs are in `diagnostics/out/`.
+
+| Fog, per seed | baseline | FDA | SUDA v1 |
+|---|---|---|---|
+| Mean max-softmax confidence on target | 0.72–0.80 | 0.84–0.85 | **0.22–0.25** |
+| Largest predicted-class share (balanced split: 0.10) | 0.13–0.17 | 0.12–0.13 | 0.20–0.22 (all "truck") |
+| Domain probe accuracy (linear, source-val vs target features) | 0.88–0.94 | 0.88–0.96 | **0.997–1.000** |
+
+On cloudy the same pattern is milder (SUDA v1 confidence 0.60–0.63 vs 0.86–0.91 for the baseline;
+probe 0.88–0.90 vs 0.68–0.76).
+
+Reading: SUDA v1 predicts near-uniform distributions on fog images, which trivially satisfies the
+multi-view consistency loss (it fell to ~0.01). The discriminator's BCE stayed below chance
+(ln 2) for the whole run and the features are *more* domain-separable than the baseline's. The
+mean mixing weight fell from 0.10 to 0.06–0.08 (fog), so the classifier saw almost unchanged source
+images. Limits: v1 did not log discriminator accuracy or per-band weights, and did not save the
+Spectrum Transformer or discriminator weights.
+
+## SUDA + IM (v2): post-diagnosis modifications (not from the original paper)
+
+In tables this method is called **"SUDA + IM"** (a modified SUDA), not "SUDA".
+
+**v2 = v1 + two modifications chosen after the diagnosis above. They are not part of Zhang et al.
+(CVPR 2022), and they were made after the v1 target-test results had been seen.** Their test
+numbers should be read with that in mind.
+
+The original paper was checked first (arXiv v2): its multi-view loss (Eq. 7) is a distance between
+the two views' predictions, with no entropy term, and Algorithm 1 updates the Spectrum Transformer
+with the full objective, including the classification loss. So neither change below "restores" the
+original method.
+
+1. **Information Maximization (IM) loss** on the two target views, from SHOT (Liang et al.,
+   ICML 2020): mean per-sample prediction entropy minus the entropy of the batch-mean prediction.
+   It rewards confident and diverse target predictions, which removes the uniform-output solution.
+   Weight fixed at `lambda_im = 1.0` (a common default) and **not tuned on the target set**; it
+   follows the same warm-up ramp as the consistency loss. The consistency loss is kept.
+2. **Spectrum Transformer updated by the adversarial objective only.** In v1 the classification
+   loss also reached the mixing weights and pushed them down. In v2 the Spectrum Transformer's
+   gradient comes only from `lambda_adv · L_adv` (through the gradient-reversal layer); the
+   classifier and discriminator are trained as before.
+
+v2 also logs discriminator accuracy and the mean per-band mixing weights per epoch, and saves the
+Spectrum Transformer and discriminator weights. Config: `configs/default.yaml` (v2);
+`configs/suda_v1.yaml` reproduces v1.
+
+### Pre-registered success criteria (written 2026-11-28, before any v2 run)
+
+v2 is judged on label-free criteria, measured with `diagnostics/suda_diagnostics.py` on the
+unlabeled `target_train` split exactly as for v1. Thresholds were fixed before training v2:
+
+| # | Criterion | Fog | Cloudy |
+|---|---|---|---|
+| C1 | Mean target confidence (mean of 3 seeds) | ≥ 0.50 (v1: 0.23) | ≥ 0.75 (v1: 0.62) |
+| C2 | Largest predicted-class share, **every** seed | ≤ 0.17 (v1: 0.20–0.22) | ≤ 0.15 (v1: 0.13–0.14) |
+| C3 | Domain probe accuracy (mean of 3 seeds) | < 0.95 (v1: 0.999) | < 0.85 (v1: 0.89) |
+
+The C2 and C3 thresholds are set at the baseline's level (fog baseline: max share up to 0.17,
+probe up to 0.94). v2's target-test accuracy will be reported whatever it is, next to v1, and
+whether each criterion passed will be reported next to it. Target-test accuracy is not one of the
+criteria, and nothing is tuned after the v2 runs.
+
+### SUDA + IM (v2) results (measured 2026-11-29)
+
+Same data, seeds (0/1/2), 30 epochs and selection rule (source-validation macro-F1) as v1.
+Reproduce with `python3 experiments/launch_detached.py experiments/run_suda_v2.sh`; tables are
+`results_v2_fog.md` and `results_v2_cloudy.md`, diagnostics are in `diagnostics/out_v2/`.
+
+**Pre-registered criteria: all three pass on both target domains** (unlabeled `target_train`,
+values per seed s0 / s1 / s2):
+
+| # | Fog: measured | Fog | Cloudy: measured | Cloudy |
+|---|---|---|---|---|
+| C1 confidence (mean ≥ 0.50 / ≥ 0.75) | 0.995 / 0.967 / 0.990 (mean 0.984) | pass | 0.992 / 0.992 / 0.998 (mean 0.994) | pass |
+| C2 largest class share (each ≤ 0.17 / ≤ 0.15) | 0.120 / 0.110 / 0.115 | pass | 0.107 / 0.110 / 0.107 | pass |
+| C3 domain probe (mean < 0.95 / < 0.85) | 0.812 / 0.947 / 0.784 (mean 0.848) | pass; seed 1 (0.947) only marginally | 0.650 / 0.631 / 0.591 (mean 0.624) | pass |
+
+*Note on the probe (C3).* The first cloudy diagnosis printed scikit-learn overflow / divide-by-zero
+warnings. The features were already standardized (a `StandardScaler` fitted inside each CV fold).
+The warnings come from NumPy 2.0.2 with Apple Accelerate, which raises these flags in matmul even
+for small random, finite matrices while still returning finite results. The probe now runs on
+float64 features, asserts that inputs and scores are finite, and silences these flags only around
+the fit. All 24 probe values (v1 and v2) were recomputed: none changed. An independent
+implementation (PyTorch LBFGS, same folds and standardization) gives identical values on the four
+runs checked.
+
+**Fog target** (target test set, 320 images; mean ± std over 3 seeds)
+
+| Method | Target Acc (%) | Target Macro-F1 (%) | Source-val Acc (%) | Train time / run |
+|---|---|---|---|---|
+| baseline | 78.3 ± 2.5 | 78.3 ± 2.5 | 96.2 ± 0.0 | ~2.4 min |
+| fda (β=0.01) | 85.1 ± 1.7 | 84.6 ± 1.6 | 94.2 ± 0.4 | ~3.3 min |
+| SUDA v1 | 69.2 ± 3.9 | 68.6 ± 3.2 | 95.4 ± 0.4 | ~10.4 min |
+| **SUDA + IM (v2)** | **90.1 ± 1.8** | **90.0 ± 1.9** | 96.0 ± 0.7 | ~15.6 min |
+
+Per seed: 91.6 / 88.1 / 90.6.
+
+**Cloudy target** (weak shift)
+
+| Method | Target Acc (%) | Target Macro-F1 (%) | Source-val Acc (%) | Train time / run |
+|---|---|---|---|---|
+| baseline | 90.3 ± 0.9 | 90.3 ± 1.0 | 96.2 ± 0.0 | ~2.4 min |
+| fda (β=0.01) | 88.3 ± 1.5 | 88.0 ± 1.5 | 96.0 ± 0.4 | ~3.2 min |
+| SUDA v1 | 86.7 ± 1.7 | 86.7 ± 1.8 | 95.4 ± 0.7 | ~10.6 min |
+| **SUDA + IM (v2)** | **92.2 ± 0.8** | **92.1 ± 0.8** | 96.0 ± 0.4 | ~14.7 min |
+
+Per seed: 91.9 / 91.6 / 93.1.
+
+The baseline, FDA and SUDA v1 rows are the v1-phase results above, unchanged.
+
+What the training logs show (no target labels involved):
+
+- **Discriminator.** Accuracy starts at 0.82–0.87 (fog) / 0.73–0.76 (cloudy) and ends at
+  0.52–0.58 / 0.47–0.56, with BCE near ln 2, so it ends near chance. In v1 it stayed ahead of the
+  feature extractor for the whole run.
+- **Mixing weights.** Fog: the mean weight rises from 0.10 to a peak of 0.15–0.19 and ends at
+  0.03–0.05; the low-frequency bands are mixed more than the high-frequency ones. Cloudy: the peak is
+  0.42–0.48, the final value 0.10–0.20, and the bands are nearly flat. Routing only the adversarial
+  gradient to the Spectrum Transformer did **not** keep the mixing strong to the end: it decays
+  once the discriminator is near chance.
+- **IM loss** ends near −2.14 (lower bound −log 10 ≈ −2.30): target predictions are confident
+  and spread over the classes.
+
+Limitations:
+
+- **No ablation.** Both modifications were added together, so it is unknown how much of the gain
+  comes from the IM loss, from the adversarial-only Spectrum Transformer update, or from their
+  combination.
+- **Overconfidence on the target domain.** On the unlabeled `target_train` images, which the IM
+  loss trains on, mean confidence is 0.97–0.998. On the held-out `target_test` (measured for
+  evaluation only) it is 0.92–0.96 against 88.1–93.1% accuracy. Confidence exceeds accuracy by
+  2.8–3.8 points in all 6 runs (ECE 0.037–0.060). The source-only baseline on fog is not
+  systematically overconfident (gap −6.1 to +2.1 points). An earlier summary compared the
+  0.97–0.99 training-set confidence with test accuracy; the held-out numbers above are the correct
+  comparison.
+- **Weak evidence on cloudy.** On cloudy, SUDA + IM is 1.9 points above the baseline, only about
+  twice the baseline's seed std (0.9) with 3 seeds. It does not establish that adaptation helps
+  under a weak shift; the v1 conclusion "adaptation does not help on cloudy" holds for FDA and SUDA
+  v1 only. On fog the margin is larger (+11.8 vs the baseline, +5.0 vs FDA).
+- **Designed after seeing v1 test results.** The pre-registered label-free criteria limit, but do
+  not remove, the risk that the method was shaped to the test set.
+- MobileNetV2 only; about 1.5× the training time of SUDA v1.
+
+## Differences from the paper
+
+- **Data.** The paper describes the data as a Cityscapes subset. This repository uses a public
+  10-class vehicle-type dataset with a synthetic cloudy target domain built by a documented,
+  seeded script, so anyone can regenerate the exact splits. Numbers are therefore not directly
+  comparable with the paper's tables.
+- **Bugs fixed from the early prototype.** Band masks are now built on *centred* (fftshift-ed)
+  spectra; previously the "low-frequency" bands were actually the highest frequencies. Source and
+  target amplitudes are now computed on the same [0, 1] pixel scale; previously the target
+  amplitude was 255 times larger.
+- **Unreported details** (exact loss weights, discriminator size, consistency views) were chosen
+  as stated in `configs/default.yaml`.
+
+## Layout
+
+```
+configs/default.yaml     hyper-parameters
+suda/weather.py          cloudy / fog synthesis
+suda/fourier.py          centred spectra, radial bands, FDA, band mixing, spectral jitter
+suda/models.py           backbones, Spectrum Transformer, discriminator, gradient reversal
+suda/engine.py           training loop for baseline / fda / suda
+suda/data.py, metrics.py datasets, accuracy / macro-F1 / confusion matrix
+scripts/                 build_dataset, train, summarize, run_all, sweep_beta
+tests/                   unit tests and an end-to-end smoke test
+experiments/             detached launch scripts for the v1 comparison and SUDA + IM (v2)
+diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves)
+serving/                 FastAPI inference service, Dockerfile, temperature calibration
+```
+
+## References
+
+- Y. Yang, S. Soatto. FDA: Fourier Domain Adaptation for Semantic Segmentation. CVPR 2020.
+- J. Zhang, J. Huang, Z. Tian, S. Lu. Spectral Unsupervised Domain Adaptation for Visual Recognition. CVPR 2022.
+- Y. Ganin, V. Lempitsky. Unsupervised Domain Adaptation by Backpropagation. ICML 2015.
+- J. Liang, D. Hu, J. Feng. Do We Really Need to Access the Source Data? Source Hypothesis Transfer
+  for Unsupervised Domain Adaptation (SHOT). ICML 2020. (Information-maximization loss used in SUDA v2.)
+- C. Guo, G. Pleiss, Y. Sun, K. Q. Weinberger. On Calibration of Modern Neural Networks. ICML 2017.
+  (Temperature scaling used for the deployed model; see `serving/README.md`.)
+- C. Sakaridis, D. Dai, L. Van Gool. Semantic Foggy Scene Understanding with Synthetic Data. IJCV 2018.

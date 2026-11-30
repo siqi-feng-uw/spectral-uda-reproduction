@@ -1,0 +1,9 @@
+# Build context = repository root. Send only what the serving image copies.
+*
+!suda/__init__.py
+!suda/models.py
+!suda/data.py
+!serving/__init__.py
+!serving/app/
+!serving/requirements.txt
+**/__pycache__

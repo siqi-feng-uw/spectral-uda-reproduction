@@ -1,0 +1,7 @@
+dataset,method,seed,SUV,bus,family sedan,fire engine,heavy truck,jeep,minibus,racing car,taxi,truck,max_share,top_class,hist_entropy,mean_conf,mean_pred_entropy
+fog,suda,0,35,42,48,39,41,41,38,42,34,40,0.12,family sedan,0.998,0.995,0.011
+fog,suda,1,42,44,41,36,42,43,33,41,35,43,0.11,bus,0.998,0.967,0.052
+fog,suda,2,39,40,41,38,41,46,38,40,38,39,0.115,jeep,0.999,0.99,0.015
+cloudy,suda,0,39,42,42,36,41,43,38,42,36,41,0.107,jeep,0.999,0.992,0.016
+cloudy,suda,1,41,43,42,34,44,42,35,41,36,42,0.11,heavy truck,0.998,0.992,0.015
+cloudy,suda,2,41,40,41,36,41,43,39,40,38,41,0.107,jeep,1.0,0.998,0.004

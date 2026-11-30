@@ -1,0 +1,24 @@
+# Data, model outputs, logs (never committed)
+data/
+runs*/
+logs/
+kaggle_runs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+
+# Secrets / credentials
+.env
+.env.*
+.kaggle/
+kaggle.json
+*.pem
+*.key
+
+# Python / OS
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store

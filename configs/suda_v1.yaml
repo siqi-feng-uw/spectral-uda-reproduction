@@ -1,0 +1,31 @@
+# Reproduces SUDA v1 (the runs in runs_fog/ and runs_cloudy/). Identical to default.yaml
+# except the two v2 switches at the end of the suda block.
+# Settings follow the paper where it gives them (AdamW, lr 1e-4,
+# weight decay 5e-5, cosine annealing, mixed precision, batch 32, 32 bands).
+data_dir: data/processed
+image_size: 224
+batch_size: 32
+epochs: 30
+lr: 1.0e-4
+weight_decay: 5.0e-5
+num_workers: 4
+pretrained: true
+amp: true                 # only used on CUDA
+select_metric: macro_f1   # model selection on SOURCE validation: macro_f1 | accuracy
+
+fda:
+  beta: 0.01
+
+suda:
+  n_bands: 32
+  st_dim: 64
+  st_heads: 4
+  init_mix: 0.1           # initial average share of target amplitude per band
+  max_mix: 1.0
+  lambda_adv: 0.1
+  lambda_cons: 1.0
+  cons_warmup: 0.3        # fraction of training to ramp the consistency weight to full
+  jitter_sigma: 0.2
+  # v2 (post-diagnosis, NOT from Zhang et al. 2022; see README "SUDA v2"):
+  lambda_im: 0.0          # SHOT information-maximization loss on target views; 0 = v1
+  st_grad: all            # Spectrum Transformer gradient: adv_only (v2) | all (v1)
