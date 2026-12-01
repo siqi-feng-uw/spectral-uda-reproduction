@@ -349,6 +349,7 @@ diagnostics/             label-free diagnostics (prediction distribution, domain
 serving/                 FastAPI inference service, Dockerfile, temperature calibration
 configs/ablation_*.yaml  ablation A (v1 + IM loss) and B (v1 + adversarial-only ST)
 .github/workflows/ci.yml CI: lint, all tests, linux/amd64 Docker build + smoke run
+k8s/                     kind cluster, Deployment/Service/ConfigMap/HPA, model via PV (serving/README.md)
 ```
 
 ## CI
@@ -364,7 +365,8 @@ configs/ablation_*.yaml  ablation A (v1 + IM loss) and B (v1 + adversarial-only 
 No GPU, dataset or trained weights are needed: every test builds a small randomly initialised
 model and synthetic images (verified locally by running the suite with an empty `TORCH_HOME`).
 Locally: `python3 -m ruff check .` and `python3 -m pytest -q`; the workflow syntax is checked
-with `actionlint`. The workflow has not run on GitHub yet.
+with `actionlint`. The workflow has not run on GitHub yet; the `docker` job's build and smoke
+steps were run locally on 2026-12-01 (linux/amd64 under emulation) and passed.
 
 ## References
 

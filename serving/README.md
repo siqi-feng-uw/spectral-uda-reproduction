@@ -268,6 +268,102 @@ C=16 gave 0 server errors and the container kept running. `/info` reports `torch
 If the build fails with `docker-credential-desktop: executable file not found`, the Docker CLI
 directory is not on PATH: `export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"`.
 
+## Kubernetes (local, kind) — verified 2026-12-01
+
+Manifests in `k8s/` (`kubectl apply -k k8s/`); `bash k8s/up.sh` builds the image, creates a kind
+cluster, installs metrics-server and deploys; `bash k8s/down.sh` deletes the cluster.
+
+| Object | Setting |
+|---|---|
+| ConfigMap | `MODEL_DIR=/model`, `DEVICE=cpu`, `TORCH_NUM_THREADS=1`, `TOP_K=3`, `MAX_UPLOAD_MB=10` |
+| Model | run folder `runs_v2_fog/suda_mobilenet_v2_s2` mounted from the Mac into the kind node (`extraMounts`), then into pods through a read-only PV/PVC at `/model`. The image contains no `.pt` file (checked with `find` in a pod). |
+| Deployment | 2 replicas; non-root, read-only root filesystem, all capabilities dropped; `preStop` sleep 5 s |
+| Probes | startup `/ready` (2 s × 30), readiness `/ready` (5 s, 2 failures), liveness `/health` (10 s, timeout 2 s, 3 failures) |
+| Resources | requests CPU 1 / memory 768Mi, limits CPU 2 / memory 1Gi |
+| Service | NodePort 30080, mapped by kind to `127.0.0.1:8080` |
+| HPA | CPU 70 % of request, 2–4 replicas, scale-down stabilisation 60 s (short for the test) |
+
+Environment: kind v0.33.0 (one node, Kubernetes v1.37.0), metrics-server v0.7.2, Docker Desktop
+29.9.3 VM with 10 CPUs / 7.7 GiB on the same Apple-silicon Mac; arm64 image. The load generator
+ran on the Mac, outside the cluster.
+
+### Correctness under multiple replicas
+
+Every response was checked by `loadtest.py --reference logs/k8s_reference.json` (sequential
+predictions of the same model, `serving/make_reference.py`): same label and top-3 probabilities
+within 1e-4. The `X-Served-By` header shows which pod answered.
+
+| Test | Requests checked | Wrong | Errors | Pods that answered |
+|---|---|---|---|---|
+| 2 replicas, C = 1/4/16 | 1,482 | 0 | 0 | 2 (738 / 744) |
+| Sustained C = 16, HPA scaled 2 → 4 | 30,032 | 0 | 0 | 4 (7,211–7,839 each) |
+| C = 4 while HPA added 2 new pods | 9,008 | 0 | 0 | 4 |
+| Rolling restart under C = 4, with preStop (2 runs) | 6,008 + 6,008 | 0 | 0 + 0 | old and new pods |
+| Rolling restart under C = 4, **without** preStop (control, 2 runs) | 5,928 + 5,926 | 0 | **80 + 82** | old and new pods |
+| One pod frozen (SIGSTOP) under C = 4 | 9,004 | 0 | 4 | see below |
+| Final manifests, C = 1/4/16 | 1,482 | 0 | 0 | 4 (HPA scaled up during C = 16) |
+
+No response ever had a wrong label or probability. All errors were dropped connections, explained
+below.
+
+### Latency and throughput (C = 1/4/16, 480 requests per level)
+
+| Setup | C = 1 p50 / p95 (ms) | C = 4 p50 / p95, rps | C = 16 p50 / p95, rps |
+|---|---|---|---|
+| Single container, no CPU limit (Thread count section) | 18.9 / 20.1 | 23.2 / 25.4, 171 | 102 / 116, 156 |
+| kind, 2 replicas (CPU limit 2 each) | 19.9 / 22.9 | 25.0 / 49.3, 141 | 149 / 284, 109 |
+| kind, final manifests (HPA went to 4 during C = 16) | 19.7 / 31.2 | 26.9 / 36.4, 142 | 76.6 / 305, 143 |
+| kind, sustained C = 16 for 30,000 requests, 4 replicas | – | – | 78.5 / 262, 152 |
+
+Single-request latency is the same as in plain Docker (the extra NodePort hop costs about 1 ms).
+With 2 replicas at C = 16, throughput is lower than one unlimited container (109 vs 156 rps) and
+p95 is much higher: each pod may use at most 2 CPUs, so 16 concurrent requests share 4 CPUs.
+CPU throttling is the likely cause of the long p95 tail but was not measured directly. The HPA
+raises throughput back to about the unlimited container's level by adding pods.
+
+### Probes and autoscaling (observed)
+
+- **Startup:** each pod becomes Ready about 2–3 s after the container starts (model load); one
+  "startup probe failed: connection refused" event per pod before that, as expected.
+- **Readiness and liveness:** freezing a pod's process (SIGSTOP sent from the kind node) at
+  10:08:03 gave readiness failures from 10:08:05 and removed the pod from the Service in about
+  10 s; liveness failed at 10:08:08, :18, :28, and the kubelet restarted the container at
+  10:08:58. The 30 s between the liveness decision (10:08:28) and the restart equals
+  `terminationGracePeriodSeconds`: a stopped process cannot handle SIGTERM, so the kubelet waits
+  the full grace period before SIGKILL. After the restart, the pod became Ready again.
+- **HPA:** under sustained C = 16 it scaled 2 → 4 within 15–30 s (CPU 146–159 % of the 1-CPU
+  request, about 1.3–1.6 cores per pod). About 60 s after the load stopped (the stabilisation
+  window) it scaled back to 2. Even C = 4 triggers a scale-up, because one request in flight
+  already uses about one core.
+- **Memory:** about 238 MiB per pod when idle, 496–627 MiB under sustained C = 16 load.
+
+### Problems found and what was done
+
+1. **Rolling updates dropped requests.** Without a `preStop` hook, uvicorn exits on SIGTERM
+   before the Service has stopped sending it traffic. In two controlled rolling restarts under
+   load this caused 80 and 82 "connection closed without response" errors (about 1.4 % of
+   requests). Adding `preStop: sleep 5 s` gave 0 errors in two runs. Kept in the manifest.
+2. **Memory request too low.** The first manifest requested 512Mi, below the measured 627 MiB peak.
+   It is now 768Mi (limit unchanged at 1Gi). With more concurrency per pod the peak could be higher,
+   which was not measured.
+3. **A frozen pod still costs in-flight requests.** In the SIGSTOP test, the 4 requests already
+   sent to the frozen pod (one per client thread at C = 4) waited until the container was killed
+   about 55 s later and then failed. Readiness stops new traffic within about 10 s, but
+   it cannot rescue requests already sent. Not fixed here; options are client
+   timeouts with retry (the predict call is idempotent) or a shorter grace period.
+4. **Probe test tooling:** the slim image has no `kill` binary, and SIGSTOP sent from inside the
+   container to PID 1 is ignored (Linux protects a namespace's init process). The process had to
+   be frozen from the kind node instead.
+5. Transient warnings at the first deployment: "pod has unbound immediate PersistentVolumeClaims"
+   for a second, until the PVC bound; HPA metrics `<unknown>` until metrics-server was ready.
+6. The whole run folder is mounted (it also contains `disc.pt`, `st.pt` and training logs, which
+   serving does not read). A production volume would contain only `best.pt`, `config.json` and
+   `calibration.json`.
+
+Limitations: one kind node on one Mac, so all replicas share the same 10 CPUs and this says
+nothing about scheduling across nodes, network latency, or real node failures. The numbers
+should be re-measured on the target cluster.
+
 ## Calibration
 
 ```bash

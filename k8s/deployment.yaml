@@ -23,7 +23,7 @@ spec:
           envFrom:
             - configMapRef: {name: vehicle-classifier}
           resources:
-            requests: {cpu: "1", memory: 512Mi}
+            requests: {cpu: "1", memory: 768Mi}   # measured peak 627Mi under load (README)
             limits: {cpu: "2", memory: 1Gi}
           startupProbe:                    # model load; liveness/readiness start after it passes
             httpGet: {path: /ready, port: http}
@@ -39,6 +39,11 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+          lifecycle:
+            preStop:
+              # Keep serving for 5 s after the pod starts terminating, so the Service stops routing
+              # to it before uvicorn exits (without this a rolling update dropped requests; README).
+              sleep: {seconds: 5}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
