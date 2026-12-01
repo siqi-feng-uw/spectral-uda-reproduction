@@ -26,3 +26,7 @@ __pycache__/
 # local assistant notes and settings (not part of the project)
 CLAUDE.md
 .claude/
+
+# diagnostic figures that show dataset images (kept locally, not published)
+diagnostics/out*/mixed_examples*.png
+diagnostics/out*/learned_mix_*.png

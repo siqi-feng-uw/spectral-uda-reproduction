@@ -10,6 +10,8 @@ Writes diagnostics/out/:
   curves_<ds>.png               per-epoch mix weight, adversarial loss, consistency loss, CE, source val
   domain_probe.csv              how separable source vs target features are (linear probe, domain labels only)
   mixed_examples.png            what band mixing / FDA / spectral jitter do to real images
+  (mixed_examples.png and learned_mix_<ds>.png show dataset images; they are in .gitignore and
+   are not published with the repository)
   summary.json                  all numbers above
 
 Limits: the training logs keep only the batch-mean mixing weight per epoch and the discriminator's
