@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vehicle-classifier
+data:
+  MODEL_DIR: /model
+  DEVICE: cpu
+  TORCH_NUM_THREADS: "1"   # see serving/README.md "Thread count"; >1 is unsafe on Linux arm64
+  TOP_K: "3"
+  MAX_UPLOAD_MB: "10"

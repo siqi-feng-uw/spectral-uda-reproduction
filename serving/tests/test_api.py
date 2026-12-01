@@ -46,7 +46,9 @@ def png_bytes(size=(80, 60), color=(120, 30, 200)) -> bytes:
 
 
 def test_health_ready_info(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    r = client.get("/health")
+    assert r.json() == {"status": "ok"}
+    assert r.headers["X-Served-By"]                      # replica name, used for multi-replica checks
     assert client.get("/ready").json() == {"status": "ready"}
     info = client.get("/info").json()
     assert info["classes"] == CLASSES and info["backbone"] == "mobilenet_v2" and info["image_size"] == 64

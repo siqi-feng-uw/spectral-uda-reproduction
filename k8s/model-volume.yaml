@@ -1,0 +1,27 @@
+# The trained run folder (best.pt, config.json, calibration.json), read-only.
+# Local kind: a hostPath on the node (mounted from the Mac by kind-config). On a real cluster this
+# PV would be replaced by object storage / a CSI volume; the Deployment only refers to the claim.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: vehicle-model
+  labels: {app: vehicle-classifier, volume: model}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath:
+    path: /models/current
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vehicle-model
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: vehicle-model
+  resources:
+    requests: {storage: 1Gi}

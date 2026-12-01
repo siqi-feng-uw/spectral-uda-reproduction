@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import socket
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -60,6 +61,15 @@ def create_app(model_dir: str | None = None, device: str | None = None) -> FastA
         yield
 
     app = FastAPI(title="Vehicle classifier", version="0.1.0", lifespan=lifespan)
+    served_by = socket.gethostname()   # the pod name in Kubernetes
+
+    @app.middleware("http")
+    async def add_served_by(request: Request, call_next):
+        """Tag every response with the replica that produced it (used to check multi-replica runs)."""
+        response = await call_next(request)
+        response.headers["X-Served-By"] = served_by
+        return response
+
     max_bytes = int(float(os.environ.get("MAX_UPLOAD_MB", "10")) * 1024 * 1024)
     top_k = int(os.environ.get("TOP_K", "3"))
 

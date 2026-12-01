@@ -1,0 +1,17 @@
+# Needs metrics-server (k8s/up.sh installs it in kind).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: vehicle-classifier
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: vehicle-classifier}
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}   # % of the 1-CPU request
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60     # short, for the local test; production would use the 300 s default

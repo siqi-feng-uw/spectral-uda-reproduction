@@ -1,0 +1,16 @@
+# kind cluster for local testing. MODEL_HOST_DIR is filled in by k8s/up.sh (absolute host path of
+# the run folder). The model is mounted into the node, then into the pods via a PersistentVolume;
+# it is not part of the image.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: vehicle
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: ${MODEL_HOST_DIR}
+        containerPath: /models/current
+        readOnly: true
+    extraPortMappings:
+      - containerPort: 30080     # Service NodePort -> localhost:8080 on the Mac
+        hostPort: 8080
+        listenAddress: "127.0.0.1"

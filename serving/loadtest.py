@@ -9,6 +9,11 @@ response before sending the next) until --requests responses have arrived. Repor
   * p50 of `latency_ms` measured inside the service (decode + preprocess + forward).
 Each level starts with a warm-up of 2*C requests that is not counted. Images are cycled in a
 fixed order, so every configuration sees the same request sequence.
+
+With --reference (from serving/make_reference.py) every response, warm-up included, is checked:
+same label and every top-k probability within 1e-4 (one rounding step of the API's 4 decimals) of
+the sequential reference. Responses are also counted per replica via the X-Served-By header.
+Exit code 1 if any request failed or any response differed.
 """
 from __future__ import annotations
 
@@ -30,12 +35,50 @@ def make_body(path: Path) -> tuple[bytes, str]:
     return body, f"multipart/form-data; boundary={boundary}"
 
 
-def post(url: str, body: bytes, ctype: str) -> tuple[float, float]:
+def list_images(dirs: list[str]) -> list[Path]:
+    return sorted(p for d in dirs for p in Path(d).rglob("*") if p.suffix.lower() in {".jpg", ".jpeg", ".png"})
+
+
+def post(url: str, body: bytes, ctype: str) -> tuple[float, dict, str]:
     req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype})
     t0 = time.perf_counter()
     with urllib.request.urlopen(req, timeout=120) as r:
         out = json.loads(r.read())
-    return (time.perf_counter() - t0) * 1000, out["latency_ms"]
+        served_by = r.headers.get("X-Served-By", "?")
+    return (time.perf_counter() - t0) * 1000, out, served_by
+
+
+def matches(ref: dict, out: dict) -> bool:
+    if out["label"] != ref["label"] or len(out["top_k"]) != len(ref["top_k"]):
+        return False
+    return all(a["label"] == b["label"] and abs(a["confidence"] - b["confidence"]) <= 1.01e-4
+               for a, b in zip(ref["top_k"], out["top_k"]))
+
+
+class Checker:
+    """Thread-safe tally of correctness and per-replica counts."""
+
+    def __init__(self, reference: list[dict] | None):
+        self.reference, self.lock = reference, threading.Lock()
+        self.checked = self.wrong = self.errors = 0
+        self.by_replica: dict[str, int] = {}
+        self.examples: list[str] = []
+
+    def record(self, i: int, out: dict | None, served_by: str, err: str = ""):
+        with self.lock:
+            if out is None:
+                self.errors += 1
+                if len(self.examples) < 5:
+                    self.examples.append(f"request {i}: {err}")
+                return
+            self.by_replica[served_by] = self.by_replica.get(served_by, 0) + 1
+            if self.reference is not None:
+                self.checked += 1
+                if not matches(self.reference[i], out):
+                    self.wrong += 1
+                    if len(self.examples) < 5:
+                        self.examples.append(f"image {i} on {served_by}: got {out['top_k']}, "
+                                             f"expected {self.reference[i]['top_k']}")
 
 
 def pct(xs: list[float], q: float) -> float:
@@ -43,7 +86,7 @@ def pct(xs: list[float], q: float) -> float:
     return xs[min(len(xs) - 1, int(round(q * (len(xs) - 1))))]
 
 
-def run_level(url: str, bodies: list, c: int, n: int) -> dict:
+def run_level(url: str, bodies: list, c: int, n: int, checker: Checker) -> dict:
     lock = threading.Lock()
     counter = itertools.count()
     rtts, server = [], []
@@ -53,10 +96,16 @@ def run_level(url: str, bodies: list, c: int, n: int) -> dict:
             i = next(counter)
             if i >= limit:
                 return
-            rtt, srv = post(url, *bodies[i % len(bodies)])
+            j = i % len(bodies)
+            try:
+                rtt, out, served_by = post(url, *bodies[j])
+            except Exception as e:  # count and continue; reported at the end
+                checker.record(j, None, "", f"{type(e).__name__}: {e}")
+                continue
+            checker.record(j, out, served_by)
             if record:
                 with lock:
-                    rtts.append(rtt), server.append(srv)
+                    rtts.append(rtt), server.append(out["latency_ms"])
 
     with ThreadPoolExecutor(c) as ex:                       # warm-up, not recorded
         list(ex.map(lambda _: worker(2 * c, False), range(c)))
@@ -77,19 +126,36 @@ def main(argv=None):
     ap.add_argument("--concurrency", nargs="+", type=int, default=[1, 4, 16])
     ap.add_argument("--requests", type=int, default=480, help="recorded requests per concurrency level")
     ap.add_argument("--label", default="")
+    ap.add_argument("--reference", help="JSON from serving/make_reference.py; check every response")
     ap.add_argument("--out")
     args = ap.parse_args(argv)
-    paths = sorted(p for d in args.images for p in Path(d).rglob("*") if p.suffix.lower() in {".jpg", ".jpeg", ".png"})
+    paths = list_images(args.images)
     bodies = [make_body(p) for p in paths]
+    reference = None
+    if args.reference:
+        ref = json.loads(Path(args.reference).read_text())
+        if ref["images"] != [str(p) for p in paths]:
+            raise SystemExit("--reference was made from a different image list")
+        reference = ref["outputs"]
+    checker = Checker(reference)
     url = args.url.rstrip("/") + "/predict"
     info = json.loads(urllib.request.urlopen(args.url.rstrip("/") + "/info").read())
-    res = {"label": args.label, "torch_num_threads": info.get("torch_num_threads"),
-           "levels": [run_level(url, bodies, c, args.requests) for c in args.concurrency]}
-    for r in res["levels"]:
+    res = {"label": args.label, "torch_num_threads": info.get("torch_num_threads"), "levels": []}
+    for c in args.concurrency:
+        r = run_level(url, bodies, c, args.requests, checker)
+        res["levels"].append(r)
         print(f"{args.label:12s} threads={res['torch_num_threads']} C={r['concurrency']:2d} p50={r['p50_ms']:6.1f} "
               f"p95={r['p95_ms']:6.1f} rps={r['rps']:6.1f} server_p50={r['server_p50_ms']:6.1f}", flush=True)
+    res["check"] = {"errors": checker.errors, "checked": checker.checked, "wrong": checker.wrong,
+                    "by_replica": dict(sorted(checker.by_replica.items())), "examples": checker.examples}
+    print(f"{args.label:12s} errors={checker.errors} checked={checker.checked} wrong={checker.wrong} "
+          f"replicas={res['check']['by_replica']}", flush=True)
+    for e in checker.examples:
+        print("  ", e)
     if args.out:
         Path(args.out).write_text(json.dumps(res, indent=1) + "\n")
+    if checker.errors or checker.wrong:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
