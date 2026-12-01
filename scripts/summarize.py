@@ -36,7 +36,11 @@ def main(argv=None):
 
     lines = ["| Backbone | Method | Seeds | Target Acc (%) | Target Macro-F1 (%) | Source-val Acc (%) | Extra params |",
              "|---|---|---|---|---|---|---|"]
-    for (bb, method, beta), ms in sorted(groups.items(), key=lambda kv: (kv[0][0], ORDER.get(kv[0][1], 9), kv[0][2] or 0)):
+    def sort_key(kv):
+        (bb, method, beta), _ = kv
+        return bb, ORDER.get(method, 9), beta or 0
+
+    for (bb, method, beta), ms in sorted(groups.items(), key=sort_key):
         label = f"{method} (β={beta})" if beta is not None else method
         lines.append(f"| {bb} | {label} | {len(ms)} | "
                      f"{fmt([m['target_test']['accuracy'] for m in ms])} | "

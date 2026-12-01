@@ -52,7 +52,8 @@ def create_app(model_dir: str | None = None, device: str | None = None) -> FastA
             raise RuntimeError("MODEL_DIR is not set")
         # Load once at startup; a broken model makes the process fail fast instead of serving errors.
         threads = torch_threads_from_env()
-        if (threads is None or threads > 1) and platform.system() == "Linux" and platform.machine() in ("aarch64", "arm64"):
+        linux_arm64 = platform.system() == "Linux" and platform.machine() in ("aarch64", "arm64")
+        if (threads is None or threads > 1) and linux_arm64:
             log.warning("TORCH_NUM_THREADS=%s on Linux arm64: concurrent requests crashed with memory corruption "
                         "in testing (PyTorch 2.8 + oneDNN); use 1. See serving/README.md.", threads or "auto")
         app.state.predictor = Predictor(path, device or os.environ.get("DEVICE", "cpu"), num_threads=threads)

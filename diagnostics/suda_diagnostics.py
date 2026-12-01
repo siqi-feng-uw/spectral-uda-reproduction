@@ -155,7 +155,8 @@ def predictions_and_probe(summary: dict):
             if j == 0:
                 ax.set_ylabel("# predicted (of 400)")
     axes[0, 0].legend(fontsize=8)
-    fig.suptitle("Predicted class counts on unlabeled target_train (dashed: 40 = the stratified split's size per class)")
+    fig.suptitle("Predicted class counts on unlabeled target_train "
+                 "(dashed: 40 = the stratified split's size per class)")
     fig.tight_layout()
     fig.savefig(OUT / "pred_distribution.png", dpi=110)
     plt.close(fig)
@@ -282,7 +283,8 @@ def learned_mix_examples():
                 axes[r, c].imshow(imgs[r].permute(1, 2, 0).clamp(0, 1).numpy())
                 axes[r, c].axis("off")
             axes[0, c].set_title(name, fontsize=8)
-        fig.suptitle(f"{ds_name}: source mixed with target using the saved Spectrum Transformer (best epoch)", fontsize=10)
+        fig.suptitle(f"{ds_name}: source mixed with target using the saved Spectrum Transformer (best epoch)",
+                     fontsize=10)
         fig.tight_layout()
         fig.savefig(OUT / f"learned_mix_{ds_name}.png", dpi=110)
         plt.close(fig)

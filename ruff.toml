@@ -1,0 +1,8 @@
+# Lint config used locally and in CI (.github/workflows/ci.yml).
+target-version = "py39"      # local Python is 3.9; CI and the Docker image use 3.11
+line-length = 120
+extend-exclude = ["data", "runs*", "logs"]
+
+[lint]
+# pyflakes (F), pycodestyle errors (E), warnings (W), import sorting not enforced.
+select = ["E", "F", "W"]

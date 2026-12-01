@@ -302,7 +302,24 @@ tests/                   unit tests and an end-to-end smoke test
 experiments/             detached launch scripts for the v1 comparison and SUDA + IM (v2)
 diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves)
 serving/                 FastAPI inference service, Dockerfile, temperature calibration
+configs/ablation_*.yaml  ablation A (v1 + IM loss) and B (v1 + adversarial-only ST)
+.github/workflows/ci.yml CI: lint, all tests, linux/amd64 Docker build + smoke run
 ```
+
+## CI
+
+`.github/workflows/ci.yml` (GitHub Actions; runs on push to `main`, pull requests, or manually):
+
+| Job | What it does |
+|---|---|
+| `lint` | `ruff check .` (pyflakes + pycodestyle, line length 120; config in `ruff.toml`) |
+| `test` | Python 3.11, CPU PyTorch 2.8.0 / torchvision 0.23.0, `pytest` on all tests: data pipeline, Fourier/SUDA units, training smoke tests, API, and the concurrency tests (`serving/tests/test_concurrency.py`). Then checks that no pretrained weights were downloaded. |
+| `docker` | `docker buildx` build of `serving/Dockerfile` for `linux/amd64`, then starts it with a random model from `serving/make_dummy_model.py` and checks `/health`, `/ready`, `/info` (1 torch thread) and one `/predict` |
+
+No GPU, dataset or trained weights are needed: every test builds a small randomly initialised
+model and synthetic images (verified locally by running the suite with an empty `TORCH_HOME`).
+Locally: `python3 -m ruff check .` and `python3 -m pytest -q`; the workflow syntax is checked
+with `actionlint`. The workflow has not run on GitHub yet.
 
 ## References
 
