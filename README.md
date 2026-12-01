@@ -402,8 +402,8 @@ k8s/                     kind cluster, Deployment/Service/ConfigMap/HPA, model v
 No GPU, dataset or trained weights are needed: every test builds a small randomly initialised
 model and synthetic images (verified locally by running the suite with an empty `TORCH_HOME`).
 Locally: `python3 -m ruff check .` and `python3 -m pytest -q`; the workflow syntax is checked
-with `actionlint`. The workflow has not run on GitHub yet; the `docker` job's build and smoke
-steps were run locally on 2026-12-01 (linux/amd64 under emulation) and passed.
+with `actionlint`. First GitHub Actions run (2026-12-01): all three jobs passed (lint 16 s,
+test 58 s, docker 2 min 36 s).
 
 ## References
 
