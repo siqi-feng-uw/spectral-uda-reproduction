@@ -114,3 +114,22 @@ def test_ablation_c_adds_im_to_baseline_only():
     logs = tr._step(xs, ys, xt, progress=0.5)
     assert "im" in logs and math.isfinite(logs["im"])
     assert logs["loss"] == pytest.approx(logs["ce"] + 1.0 * logs["im"], abs=1e-4)   # ramp = 1 at 50%
+
+
+def test_ablation_c0_mixed_batch_without_im():
+    torch.manual_seed(1)
+    xs, xt = torch.rand(4, 3, 32, 32), torch.rand(6, 3, 32, 32) + 2.0   # target clearly shifted
+    ys = torch.randint(0, K, (4,))
+
+    def bn_mean_after_step(cfg_name):
+        tr = _baseline_trainer(cfg_name)
+        tr.scaler.step = lambda opt: None                # keep weights fixed; only BN stats update
+        logs = tr._step(xs, ys, xt, progress=0.5)
+        bn = next(m for m in tr.model.modules() if isinstance(m, torch.nn.BatchNorm2d))
+        return logs, bn.running_mean.clone()
+
+    plain_logs, plain_bn = bn_mean_after_step("default.yaml")
+    logs, bn = bn_mean_after_step("ablation_c0_mixed_batch.yaml")
+    assert "im" not in logs and "im" not in plain_logs
+    assert logs["loss"] == pytest.approx(logs["ce"])
+    assert not torch.allclose(bn, plain_bn)              # BatchNorm statistics include the target batch

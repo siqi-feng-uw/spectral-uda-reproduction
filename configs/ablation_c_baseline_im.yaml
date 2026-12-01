@@ -4,7 +4,8 @@
 # The IM loss and its ramp match v2 (lambda_im 1.0, warm-up over the first 30% of training),
 # but it is applied to the plain target images instead of two spectrally jittered views.
 # Note: source and target images go through the network in one batch, so BatchNorm sees both
-# domains (as in SUDA), which the plain baseline does not.
+# domains (as in SUDA), which the plain baseline does not; control C0
+# (configs/ablation_c0_mixed_batch.yaml) separates that effect from the IM loss.
 # Settings follow the paper where it gives them (AdamW, lr 1e-4,
 # weight decay 5e-5, cosine annealing, mixed precision, batch 32, 32 bands).
 data_dir: data/processed
@@ -36,5 +37,6 @@ suda:
   st_grad: adv_only
 
 baseline:
+  mixed_batch: true       # source + target in one batch (BatchNorm sees both domains)
   lambda_im: 1.0          # ablation C: IM loss on plain target images
   im_warmup: 0.3          # same ramp as v2 (suda.cons_warmup)

@@ -13,8 +13,10 @@ suda     : Spectrum Transformer learns per-band source/target amplitude
            on the target views; suda.st_grad = "adv_only" trains the
            Spectrum Transformer with the adversarial term only. Missing
            keys mean v1 behaviour.
-           baseline.lambda_im > 0 (ablation C) adds the same IM loss on the
-           plain target images to the baseline, without any spectral module.
+           baseline.mixed_batch = true (ablation C0) also passes the unlabeled
+           target images through the network, so BatchNorm sees both domains;
+           baseline.lambda_im > 0 (ablation C) adds the same IM loss on those
+           plain target images. Neither uses any spectral module.
 
 Model selection uses SOURCE validation only. Target labels are used once,
 after training, to report results.
@@ -132,17 +134,22 @@ class Trainer:
         cfg, dev = self.cfg, self.device
         logs = {}
         if self.method == "baseline":
-            lambda_im = cfg.get("baseline", {}).get("lambda_im", 0.0)
-            if lambda_im > 0:
-                # Ablation C: source CE + IM loss on the plain unlabeled target images.
-                # No spectral module: no band mixing, no spectral jitter, no discriminator.
-                ramp = min(1.0, progress / max(cfg["baseline"].get("im_warmup", 0.3), 1e-6))
+            b = cfg.get("baseline", {})
+            lambda_im = b.get("lambda_im", 0.0)
+            if b.get("mixed_batch", False) or lambda_im > 0:
+                # Ablations C / C0: source and unlabeled target images go through the network in one
+                # batch, so BatchNorm sees both domains. C adds the IM loss on the plain target images;
+                # C0 (lambda_im = 0) only has the mixed batch. No spectral module in either.
                 with self._autocast():
                     logits = self.model(torch.cat([xs.to(dev), xt.to(dev)]))
                     ce = F.cross_entropy(logits[:len(xs)], ys)
-                    im = information_maximization(logits[len(xs):].float())
-                    loss = ce + lambda_im * ramp * im
-                logs.update(ce=ce.item(), im=im.item())
+                    loss = ce
+                    if lambda_im > 0:
+                        ramp = min(1.0, progress / max(b.get("im_warmup", 0.3), 1e-6))
+                        im = information_maximization(logits[len(xs):].float())
+                        loss = ce + lambda_im * ramp * im
+                        logs["im"] = im.item()
+                logs["ce"] = ce.item()
             else:
                 with self._autocast():
                     loss = F.cross_entropy(self.model(xs.to(dev)), ys)

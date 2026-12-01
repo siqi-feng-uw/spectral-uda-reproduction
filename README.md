@@ -352,9 +352,10 @@ What the ablation shows:
 - Same caveats as v2: the IM loss was added after seeing v1's target results, and it makes the
   model overconfident on the target domain. A was not checked against the pre-registered
   label-free criteria, and it is not deployed.
-- **Planned control C (configured, not run yet):** baseline + IM loss with no spectral module
-  (`configs/ablation_c_baseline_im.yaml`, `experiments/run_ablation_c.sh`, fog and cloudy × 3
-  seeds). It tests whether the IM loss alone, without any spectral component, gives the same gain.
+- **Planned controls C and C0 (configured, not run yet):** C = baseline + IM loss with no spectral
+  module (`configs/ablation_c_baseline_im.yaml`); C0 = the same mixed source + target batch without
+  the IM loss (`configs/ablation_c0_mixed_batch.yaml`), so BatchNorm seeing target images can be
+  separated from the IM loss itself. Fog and cloudy × 3 seeds each, `experiments/run_ablation_c.sh`.
 
 ## Differences from the paper
 
@@ -384,7 +385,7 @@ tests/                   unit tests and an end-to-end smoke test
 experiments/             detached launch scripts for the v1 comparison and SUDA + IM (v2)
 diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves)
 serving/                 FastAPI inference service, Dockerfile, temperature calibration
-configs/ablation_*.yaml  ablation A (v1 + IM loss), B (v1 + adversarial-only ST), C (baseline + IM loss)
+configs/ablation_*.yaml  ablations A (v1 + IM), B (v1 + adversarial-only ST), C (baseline + IM), C0 (C without IM)
 .github/workflows/ci.yml CI: lint, all tests, linux/amd64 Docker build + smoke run
 k8s/                     kind cluster, Deployment/Service/ConfigMap/HPA, model via PV (serving/README.md)
 ```
