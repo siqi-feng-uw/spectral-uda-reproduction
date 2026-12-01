@@ -280,3 +280,20 @@ python3 serving/calibrate.py --model_dir runs_v2_fog/suda_mobilenet_v2_s2 --repo
 ```bash
 python3 -m pytest -q serving/tests
 ```
+
+All tests use a small randomly initialised MobileNetV2 (no download, no real data, CPU only).
+
+`serving/tests/test_concurrency.py` checks that concurrent inference gives the same outputs as
+sequential inference: 24 different images are first predicted one by one (reference), then
+96 requests (each image 4 times) are sent from 16 threads, both directly to `Predictor` and through
+the FastAPI app, with `TORCH_NUM_THREADS` = 1 and 2. Every label must match and every class
+probability must agree within 1e-4 (the API rounds to 4 decimals) and be finite. The 2-thread
+case is skipped on Linux arm64 because of the known oneDNN bug above.
+
+Two things were needed for the test to have any power:
+- With random weights and the default BatchNorm running statistics, the activations shrink to
+  ~1e-9 by the last layer and *every* image gets the same output, so a mix-up could not be seen.
+  The fixture estimates BN statistics from a few random batches; the test then asserts that the
+  reference outputs contain at least 3 different labels.
+- Checked by mutation (2026-12-01): a deliberate race (input tensor stored on the shared
+  `Predictor` object) made all 4 concurrency tests fail; the unmodified code passes.
