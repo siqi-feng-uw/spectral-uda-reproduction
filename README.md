@@ -257,9 +257,8 @@ What the training logs show (no target labels involved):
 
 Limitations:
 
-- **No ablation.** Both modifications were added together, so it is unknown how much of the gain
-  comes from the IM loss, from the adversarial-only Spectrum Transformer update, or from their
-  combination.
+- **Ablation done afterwards.** Both modifications were first added together. A later ablation
+  (next section, run 2026-12-01) attributes most of the gain to the IM loss.
 - **Overconfidence on the target domain.** On the unlabeled `target_train` images, which the IM
   loss trains on, mean confidence is 0.97–0.998. On the held-out `target_test` (measured for
   evaluation only) it is 0.92–0.96 against 88.1–93.1% accuracy. Confidence exceeds accuracy by
@@ -274,6 +273,52 @@ Limitations:
 - **Designed after seeing v1 test results.** The pre-registered label-free criteria limit, but do
   not remove, the risk that the method was shaped to the test set.
 - MobileNetV2 only; about 1.5× the training time of SUDA v1.
+
+### Ablation of the two v2 changes (analysis only, run 2026-12-01)
+
+This is analysis after the fact. It does **not** change the v2 result or conclusion above, and
+no setting was chosen from it. Same Mac (MPS), same data, same 30 epochs, same seeds 0–2 and
+same source-validation model selection as baseline, v1 and v2. Configs:
+`configs/ablation_a_im_only.yaml`, `configs/ablation_b_adv_st.yaml`; runner
+`experiments/run_ablation.sh`.
+
+| Variant | IM loss | ST gradient | Fog Acc (%) | Fog Macro-F1 (%) | Cloudy Acc (%) | Cloudy Macro-F1 (%) |
+|---|---|---|---|---|---|---|
+| Baseline (source only) | – | – | 78.3 ± 2.5 | 78.3 ± 2.5 | 90.3 ± 0.9 | 90.3 ± 1.0 |
+| SUDA v1 | no | all losses | 69.2 ± 3.9 | 68.6 ± 3.2 | 86.7 ± 1.7 | 86.7 ± 1.8 |
+| A: v1 + IM loss | yes | all losses | 90.4 ± 0.4 | 90.2 ± 0.5 | 91.1 ± 0.5 | 91.0 ± 0.5 |
+| B: v1 + adversarial-only ST | no | adversarial only | 72.4 ± 1.0 | 71.5 ± 0.7 | 85.5 ± 3.3 | 85.5 ± 3.2 |
+| SUDA + IM (v2) = both | yes | adversarial only | 90.1 ± 1.8 | 90.0 ± 1.9 | 92.2 ± 0.8 | 92.1 ± 0.8 |
+
+Target-test accuracy, mean ± sample std over 3 seeds (MobileNetV2). Per seed (accuracy, best
+epoch by source validation):
+
+| Variant | Fog s0 / s1 / s2 | Cloudy s0 / s1 / s2 |
+|---|---|---|
+| Baseline | 75.9 (18) / 80.9 (12) / 78.1 (6) | 89.4 (18) / 90.3 (12) / 91.2 (6) |
+| SUDA v1 | 64.7 (7) / 71.6 (10) / 71.2 (6) | 86.6 (11) / 88.4 (12) / 85.0 (14) |
+| A | 90.6 (20) / 90.0 (9) / 90.6 (8) | 91.2 (9) / 90.6 (9) / 91.6 (6) |
+| B | 71.6 (4) / 72.2 (5) / 73.4 (6) | 86.6 (22) / 88.1 (6) / 81.9 (17) |
+| v2 | 91.6 (19) / 88.1 (8) / 90.6 (15) | 91.9 (12) / 91.6 (12) / 93.1 (27) |
+
+What the ablation shows:
+
+- **The IM loss accounts for almost all of the gain.** Adding it alone to v1 (A) gives
+  +21.2 points on fog (69.2 → 90.4) and +4.4 on cloudy (86.7 → 91.1), and A is within noise of
+  v2 on fog (90.4 vs 90.1).
+- **The adversarial-only Spectrum Transformer update alone does not fix v1.** B stays below the
+  source-only baseline on both datasets (fog 72.4 vs 78.3; cloudy 85.5 vs 90.3) and is close to
+  v1 (fog +3.2, cloudy −1.2, both within about one v1 std). On fog its best source-val epochs are
+  4–6, i.e. it degrades early like v1.
+- **Combining them (v2 vs A):** fog −0.3 (per seed +1.0 / −1.9 / 0.0), cloudy +1.1 (per seed
+  +0.7 / +1.0 / +1.5). The cloudy difference has the same sign in all three seeds but is only
+  1.5–2× the seed std (0.5–0.8); with 3 seeds this is weak evidence at most that the ST change helps. The honest reading is that
+  v2's result is essentially the IM loss; the ST change is at most a small effect.
+- For reference, FDA (β = 0.01) reaches 85.1 ± 1.7 on fog and 88.3 ± 1.5 on cloudy (v1 table
+  above); A and v2 are above it on both.
+- Same caveats as v2: the IM loss was added after seeing v1's target results, and it makes the
+  model overconfident on the target domain. A was not checked against the pre-registered
+  label-free criteria, and it is not deployed.
 
 ## Differences from the paper
 
