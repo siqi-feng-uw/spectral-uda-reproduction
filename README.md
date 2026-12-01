@@ -1,14 +1,45 @@
 # SUDA-Vehicle: spectral unsupervised domain adaptation for clear → cloudy vehicle recognition
 
-A clean, reproducible re-implementation of the method in
+This repository is an **independent re-implementation and extension** of the method in
 
 > S. Feng, "A Lightweight Spectrum Unsupervised Domain Adaptation Framework for Cross-Domain
-> Vehicle Recognition," *EIECS 2025*, IEEE. doi: [10.1109/EIECS67708.2025.11283528](https://doi.org/10.1109/EIECS67708.2025.11283528)
+> Vehicle Recognition," in *2025 5th International Conference on Electronic Information Engineering
+> and Computer Science (EIECS)*, IEEE, 2025, pp. 630–634.
+> doi: [10.1109/EIECS67708.2025.11283528](https://doi.org/10.1109/EIECS67708.2025.11283528)
 
-The original experiment code was lost, so this repository rebuilds the method from the paper's
-description. The spectral design (Spectrum Transformer with adversarial attention, multi-view
-spectral consistency) follows **Spectral UDA** by Zhang et al. (CVPR 2022), applied here to
-cross-weather vehicle classification with lightweight CNN backbones.
+The original experiment code is not available, so the method was rebuilt from the paper's
+description. This is not the code that produced the paper's tables, and the data differ, so the
+numbers here are not directly comparable with the paper's (see
+[Differences from the paper](#differences-from-the-paper)). The spectral design (Spectrum
+Transformer with adversarial attention, multi-view spectral consistency) follows **Spectral UDA**
+by Zhang et al. (CVPR 2022), applied here to cross-weather vehicle classification with lightweight
+CNN backbones.
+
+Extensions beyond the paper: a seeded synthetic cloudy/fog target domain, a 3-seed comparison
+with FDA and a source-only baseline, label-free diagnostics, a modified SUDA with an
+information-maximization loss (v2) and its ablation, and an inference service with tests, CI and
+a Kubernetes deployment (`serving/`, `k8s/`).
+
+If you use this repository, please cite the paper and Spectral UDA:
+
+```bibtex
+@inproceedings{feng2025lightweight,
+  author    = {Feng, Siqi},
+  title     = {A Lightweight Spectrum Unsupervised Domain Adaptation Framework for Cross-Domain Vehicle Recognition},
+  booktitle = {2025 5th International Conference on Electronic Information Engineering and Computer Science (EIECS)},
+  publisher = {IEEE},
+  year      = {2025},
+  pages     = {630--634},
+  doi       = {10.1109/EIECS67708.2025.11283528}
+}
+
+@inproceedings{zhang2022spectral,
+  author    = {Zhang, Jingyi and Huang, Jiaxing and Tian, Zichen and Lu, Shijian},
+  title     = {Spectral Unsupervised Domain Adaptation for Visual Recognition},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  year      = {2022}
+}
+```
 
 ## Task
 
@@ -122,9 +153,11 @@ What the numbers say:
   tuned on the target set, and its cause has not been diagnosed yet.
 - **Source validation does not predict target accuracy.** The baseline has the best
   source-validation score in both settings, yet FDA is best on the fog target. Selecting by source
-  validation is the honest protocol, but it cannot detect which method transfers best.
-- These numbers do not reproduce the paper's reported 72% → 78% gain for SUDA on MobileNetV2.
-  The data also differ from the paper's (see below), so the two are not directly comparable.
+  validation is the protocol used here (no target labels), but it cannot detect which method
+  transfers best.
+- The paper reports 72% → 78% for SUDA on MobileNetV2. This setup does not show that gain; the
+  data and implementation differ from the paper's (see below), so the numbers are not directly
+  comparable.
 
 The `suda` rows above are **SUDA v1**: the implementation described in *Methods*, run before any
 diagnosis. A modified version ("SUDA + IM", v2) and its results are in the section after the diagnosis.
@@ -312,24 +345,28 @@ What the ablation shows:
   4–6, i.e. it degrades early like v1.
 - **Combining them (v2 vs A):** fog −0.3 (per seed +1.0 / −1.9 / 0.0), cloudy +1.1 (per seed
   +0.7 / +1.0 / +1.5). The cloudy difference has the same sign in all three seeds but is only
-  1.5–2× the seed std (0.5–0.8); with 3 seeds this is weak evidence at most that the ST change helps. The honest reading is that
+  1.5–2× the seed std (0.5–0.8); with 3 seeds this is weak evidence at most that the ST change helps. The most direct reading is that
   v2's result is essentially the IM loss; the ST change is at most a small effect.
 - For reference, FDA (β = 0.01) reaches 85.1 ± 1.7 on fog and 88.3 ± 1.5 on cloudy (v1 table
   above); A and v2 are above it on both.
 - Same caveats as v2: the IM loss was added after seeing v1's target results, and it makes the
   model overconfident on the target domain. A was not checked against the pre-registered
   label-free criteria, and it is not deployed.
+- **Planned control C (configured, not run yet):** baseline + IM loss with no spectral module
+  (`configs/ablation_c_baseline_im.yaml`, `experiments/run_ablation_c.sh`, fog and cloudy × 3
+  seeds). It tests whether the IM loss alone, without any spectral component, gives the same gain.
 
 ## Differences from the paper
 
-- **Data.** The paper describes the data as a Cityscapes subset. This repository uses a public
+- **Data.** This repository does not use the paper's dataset. It uses a public
   10-class vehicle-type dataset with a synthetic cloudy target domain built by a documented,
   seeded script, so anyone can regenerate the exact splits. Numbers are therefore not directly
   comparable with the paper's tables.
-- **Bugs fixed from the early prototype.** Band masks are now built on *centred* (fftshift-ed)
-  spectra; previously the "low-frequency" bands were actually the highest frequencies. Source and
-  target amplitudes are now computed on the same [0, 1] pixel scale; previously the target
-  amplitude was 255 times larger.
+- **Implementation details checked by tests.** Band masks are built on *centred* (fftshift-ed)
+  spectra, so the "low-frequency" bands really are the lowest frequencies, and source and target
+  amplitudes are computed on the same [0, 1] pixel scale. An early prototype of this
+  re-implementation got both wrong; `tests/test_fourier_models.py` checks the centring, the band
+  order and the band-mixing extremes.
 - **Unreported details** (exact loss weights, discriminator size, consistency views) were chosen
   as stated in `configs/default.yaml`.
 
@@ -347,7 +384,7 @@ tests/                   unit tests and an end-to-end smoke test
 experiments/             detached launch scripts for the v1 comparison and SUDA + IM (v2)
 diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves)
 serving/                 FastAPI inference service, Dockerfile, temperature calibration
-configs/ablation_*.yaml  ablation A (v1 + IM loss) and B (v1 + adversarial-only ST)
+configs/ablation_*.yaml  ablation A (v1 + IM loss), B (v1 + adversarial-only ST), C (baseline + IM loss)
 .github/workflows/ci.yml CI: lint, all tests, linux/amd64 Docker build + smoke run
 k8s/                     kind cluster, Deployment/Service/ConfigMap/HPA, model via PV (serving/README.md)
 ```

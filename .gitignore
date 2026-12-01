@@ -22,3 +22,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+
+# local assistant notes and settings (not part of the project)
+CLAUDE.md
+.claude/

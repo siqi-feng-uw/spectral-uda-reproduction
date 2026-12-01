@@ -94,3 +94,23 @@ def test_suda_run_saves_st_and_disc(tmp_path):
     assert (run / "st.pt").exists() and (run / "disc.pt").exists()
     h = json.loads((run / "history.json").read_text())
     assert len(h[0]["w_bands"]) == 32 and "disc_acc" in h[0]
+
+
+def _baseline_trainer(cfg_name):
+    cfg = copy.deepcopy(yaml.safe_load(open(ROOT / "configs" / cfg_name)))
+    cfg.update(image_size=32, pretrained=False)
+    torch.manual_seed(0)
+    return Trainer(cfg, "baseline", "resnet18", K, torch.device("cpu"))
+
+
+def test_ablation_c_adds_im_to_baseline_only():
+    torch.manual_seed(1)
+    xs, xt = torch.rand(4, 3, 32, 32), torch.rand(6, 3, 32, 32)
+    ys = torch.randint(0, K, (4,))
+    plain = _baseline_trainer("default.yaml")            # no `baseline:` block -> plain baseline
+    assert "im" not in plain._step(xs, ys, xt, progress=0.5)
+    tr = _baseline_trainer("ablation_c_baseline_im.yaml")
+    assert not hasattr(tr, "st") and not hasattr(tr, "disc")   # no spectral / adversarial modules
+    logs = tr._step(xs, ys, xt, progress=0.5)
+    assert "im" in logs and math.isfinite(logs["im"])
+    assert logs["loss"] == pytest.approx(logs["ce"] + 1.0 * logs["im"], abs=1e-4)   # ramp = 1 at 50%

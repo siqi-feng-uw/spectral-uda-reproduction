@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start an experiment script in its own session (survives closing the terminal or Claude Code)
+"""Start an experiment script in its own session (survives closing the terminal)
 under `caffeinate -ims`, which keeps the Mac from idle/system sleep until it exits.
 
     python3 experiments/launch_detached.py                               # run_mobilenet_v2.sh
