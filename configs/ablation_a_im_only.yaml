@@ -1,0 +1,30 @@
+# Ablation A (analysis only): v1 + IM loss. Identical to default.yaml (v2) except st_grad=all.
+# Settings follow the paper where it gives them (AdamW, lr 1e-4,
+# weight decay 5e-5, cosine annealing, mixed precision, batch 32, 32 bands).
+data_dir: data/processed
+image_size: 224
+batch_size: 32
+epochs: 30
+lr: 1.0e-4
+weight_decay: 5.0e-5
+num_workers: 4
+pretrained: true
+amp: true                 # only used on CUDA
+select_metric: macro_f1   # model selection on SOURCE validation: macro_f1 | accuracy
+
+fda:
+  beta: 0.01
+
+suda:
+  n_bands: 32
+  st_dim: 64
+  st_heads: 4
+  init_mix: 0.1           # initial average share of target amplitude per band
+  max_mix: 1.0
+  lambda_adv: 0.1
+  lambda_cons: 1.0
+  cons_warmup: 0.3        # fraction of training to ramp the consistency weight to full
+  jitter_sigma: 0.2
+  # v2 (post-diagnosis, NOT from Zhang et al. 2022; see README "SUDA v2"):
+  lambda_im: 1.0          # ablation A: IM loss ON
+  st_grad: all            # ablation A: ST still receives classification-loss gradients (as v1)
