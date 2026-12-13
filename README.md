@@ -389,8 +389,45 @@ What the controls show:
 
 - **BatchNorm seeing target images does not explain the gain; on its own it hurts.** C0 is
   below the source-only baseline on both datasets: fog 64.0 vs 78.3 (−14.3) and cloudy 86.5 vs
-  90.3 (−3.8). Its source-validation accuracy is unchanged (96.7 / 96.5). The cause has not been
-  diagnosed.
+  90.3 (−3.8). Its source-validation accuracy is unchanged (96.7 / 96.5).
+  - *AdaBN diagnostic (2026-12-13, no retraining; `diagnostics/adabn.py`, output in
+    `diagnostics/out_adabn/`).* For the saved best checkpoints of baseline and C0, only the BN
+    running statistics were re-estimated, all weights stayed as saved. Two re-estimates were tried:
+    from the unlabeled `target_train` images (AdaBN), and from `source_train` as a procedure check.
+    The re-estimate used a cumulative average, with only the BN layers in train mode. Target-test
+    accuracy, mean ± std over 3 seeds:
+
+    | | Stored BN stats | BN from source_train | AdaBN (target_train) |
+    |---|---|---|---|
+    | Fog, baseline | 78.3 ± 2.5 | 80.6 ± 1.4 | 92.3 ± 1.3 |
+    | Fog, C0 | 64.0 ± 1.2 | 27.4 ± 2.5 | 88.6 ± 0.4 |
+    | Cloudy, baseline | 90.3 ± 0.9 | 90.9 ± 0.3 | 92.7 ± 0.7 |
+    | Cloudy, C0 | 86.5 ± 1.6 | 78.5 ± 7.9 | 91.2 ± 1.4 |
+
+    Per seed, stored → AdaBN:
+    - fog baseline 75.9 → 91.9, 80.9 → 93.8, 78.1 → 91.2;
+    - fog C0 63.1 → 88.4, 65.3 → 88.4, 63.4 → 89.1;
+    - cloudy baseline 89.4 → 92.5, 90.3 → 93.4, 91.2 → 92.2;
+    - cloudy C0 84.7 → 90.9, 87.8 → 92.8, 86.9 → 90.0.
+
+    The "stored" column reproduces the reported numbers exactly.
+
+    Reading:
+    - **Most of C0's deficit comes from its BN statistics.** With AdaBN, the gap to the baseline
+      shrinks from −14.3 to −3.7 on fog and from −3.8 to −1.5 on cloudy.
+    - **A smaller part is in the learned features.** On fog, all three C0 seeds stay below all
+      three baseline seeds after AdaBN.
+    - **C0's features are much further from the source domain than the baseline's.** With
+      source-only statistics, C0 collapses on the fog target (27.4) while the baseline does not
+      (80.6). This fits the hypothesis that, in a mixed batch, the source loss reaches the target
+      activations through the batch mean and variance. The network can then move target features
+      freely, and nothing in the loss constrains how they are classified. The mixed running stats
+      only partly correct this offset. The diagnostic does not prove this mechanism.
+    - **Side finding, analysis only.** AdaBN alone on the plain baseline gives 92.3 on fog and
+      92.7 on cloudy, at least as high as v2 (90.1 / 92.2) and C (89.8 / 92.1), with no training.
+      It was not planned as a method, and it was not compared under the same protocol as the
+      other methods. With the target statistics, source-validation accuracy drops (fog 96.2 →
+      44.4), so such a model is only valid for the domain its statistics come from.
 - **The IM loss gives the gain, even without any spectral module.** C vs C0 is +25.8 on fog and
   +5.6 on cloudy. C vs the plain baseline is +11.5 on fog and +1.8 on cloudy.
 - **The spectral modules add nothing measurable once the IM loss is present.** C vs v2 is −0.3
@@ -427,7 +464,7 @@ suda/data.py, metrics.py datasets, accuracy / macro-F1 / confusion matrix
 scripts/                 build_dataset, train, summarize, run_all, sweep_beta
 tests/                   unit tests and an end-to-end smoke test
 experiments/             detached launch scripts for the v1 comparison and SUDA + IM (v2)
-diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves)
+diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves, AdaBN)
 serving/                 FastAPI inference service, Dockerfile, temperature calibration
 configs/ablation_*.yaml  ablations A (v1 + IM), B (v1 + adversarial-only ST), C (baseline + IM), C0 (C without IM)
 .github/workflows/ci.yml CI: lint, all tests, linux/amd64 Docker build + smoke run
@@ -459,4 +496,6 @@ test 58 s, docker 2 min 36 s).
   for Unsupervised Domain Adaptation (SHOT). ICML 2020. (Information-maximization loss used in SUDA v2.)
 - C. Guo, G. Pleiss, Y. Sun, K. Q. Weinberger. On Calibration of Modern Neural Networks. ICML 2017.
   (Temperature scaling used for the deployed model; see `serving/README.md`.)
+- Y. Li, N. Wang, J. Shi, J. Liu, X. Hou. Revisiting Batch Normalization For Practical Domain Adaptation.
+  arXiv:1603.04779, 2016. (AdaBN, used only as a diagnostic.)
 - C. Sakaridis, D. Dai, L. Van Gool. Semantic Foggy Scene Understanding with Synthetic Data. IJCV 2018.
