@@ -1,5 +1,7 @@
 # SUDA-Vehicle: spectral unsupervised domain adaptation for clear → fog / cloudy vehicle recognition
 
+[![CI](https://github.com/siqi-feng-uw/spectral-uda-reproduction/actions/workflows/ci.yml/badge.svg)](https://github.com/siqi-feng-uw/spectral-uda-reproduction/actions/workflows/ci.yml)
+
 This repository is an **independent re-implementation and extension** of the method in
 
 > S. Feng, "A Lightweight Spectrum Unsupervised Domain Adaptation Framework for Cross-Domain
@@ -124,6 +126,8 @@ Tested with Python 3.9 (macOS, Apple silicon) and Python 3.11 (Linux, CI), PyTor
 torchvision 0.23.0; `requirements-ci.txt` pins the exact versions used by CI.
 
 ```bash
+git clone https://github.com/siqi-feng-uw/spectral-uda-reproduction.git
+cd spectral-uda-reproduction
 pip install -r requirements.txt
 python -m pytest -q                                   # ~1 min, fake data, no downloads
 
