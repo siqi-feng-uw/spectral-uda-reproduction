@@ -17,7 +17,7 @@ CNN backbones.
 
 Extensions beyond the paper: a seeded synthetic cloudy/fog target domain, a 3-seed comparison
 with FDA and a source-only baseline, label-free diagnostics, a modified SUDA with an
-information-maximization loss (v2) and its ablation, and an inference service with tests, CI and
+information-maximization loss (v2), ablations, an AdaBN baseline, and an inference service with tests, CI and
 a Kubernetes deployment (`serving/`, `k8s/`).
 
 If you use this repository, please cite the paper and Spectral UDA:
@@ -41,6 +41,28 @@ If you use this repository, please cite the paper and Spectral UDA:
 }
 ```
 
+## Summary of findings
+
+All target numbers below are on synthetic fog / cloudy targets, MobileNetV2, mean over 3 seeds.
+
+1. **The gain of the modified SUDA (v2) comes from the IM loss (SHOT, Liang et al. 2020); the
+   spectral modules have no measurable effect.** The IM loss alone, without any spectral module
+   (ablation C), matches v2: 89.8 vs 90.1 on fog and 92.1 vs 92.2 on cloudy. The spectral changes
+   alone (ablation B) stay below the source-only baseline.
+2. **Simple AdaBN is on par with v2 and C.** Re-estimating the baseline's BatchNorm statistics on
+   unlabeled target images needs no training. It gives 92.3 on fog and 92.7 on cloudy (baseline
+   78.3 / 90.3; v2 90.1 / 92.2), and unlike v2 and C it is not overconfident. It was added as a
+   standard baseline after the fact, with its rules fixed before it was run; on fog its margin
+   over v2 is weak evidence with 3 seeds.
+3. **Limits.** Both targets are synthetic, mostly global appearance changes: the kind of shift BN
+   statistics correct most easily. These conclusions may not hold for real shifts such as
+   viewpoint, background or a different mix of vehicle models. AdaBN also sacrifices the source
+   domain (fog source-validation accuracy 96.2 → 44.4), so an adapted model is only valid for the
+   domain its statistics come from.
+
+Details: [Results](#results), [SUDA + IM (v2)](#suda--im-v2-post-diagnosis-modifications-not-from-the-original-paper),
+the ablations, and [Baseline + AdaBN](#baseline--adabn-post-hoc-standard-baseline-added-2026-12-13).
+
 ## Task
 
 Train a 10-class vehicle classifier on labeled **clear-weather** images (source) and adapt it to
@@ -55,6 +77,10 @@ Classes: bus, family sedan, fire engine, heavy truck, jeep, minibus, racing car,
 | `baseline` | Cross-entropy on source images only. |
 | `fda` | Fourier Domain Adaptation (Yang & Soatto, CVPR 2020): swap the centred low-frequency amplitude square (half-width `floor(min(H,W)·β)`) of each source image with a random target image; keep the source phase. Augmentation-only variant (no entropy minimisation or self-training). |
 | `suda` | (1) Split the centred amplitude spectrum into **32 radial bands**. (2) A **Spectrum Transformer** (1×1 conv → BN → ReLU → 4-head self-attention over bands → 1×1 conv → sigmoid) reads source/target band statistics and outputs a per-band mixing weight; the source image is rebuilt from the mixed amplitude and its own phase. (3) A **domain discriminator behind a gradient-reversal layer** makes features domain-invariant; its reversed gradient also flows through the mixed image into the Spectrum Transformer (adversarial spectral attention). (4) **Multi-view consistency**: two spectrally jittered views of each unlabeled target image must give the same prediction (symmetric KL). |
+
+`baseline+adabn` (`scripts/eval_adabn.py`, added after the fact) takes the trained baseline and only
+re-estimates its BatchNorm statistics on unlabeled target images (see
+[Baseline + AdaBN](#baseline--adabn-post-hoc-standard-baseline-added-2026-12-13)).
 
 At test time all three methods use only the plain classifier: SUDA's extra modules are
 training-only, so inference cost is identical to the baseline. The extra parameter count is
@@ -259,6 +285,7 @@ runs checked.
 | fda (β=0.01) | 85.1 ± 1.7 | 84.6 ± 1.6 | 94.2 ± 0.4 | ~3.3 min |
 | SUDA v1 | 69.2 ± 3.9 | 68.6 ± 3.2 | 95.4 ± 0.4 | ~10.4 min |
 | **SUDA + IM (v2)** | **90.1 ± 1.8** | **90.0 ± 1.9** | 96.0 ± 0.7 | ~15.6 min |
+| baseline + AdaBN *(post-hoc standard baseline, see below)* | 92.3 ± 1.3 | 92.3 ± 1.3 | 44.4 ± 6.6 (target BN stats) | no extra training |
 
 Per seed: 91.6 / 88.1 / 90.6.
 
@@ -270,10 +297,13 @@ Per seed: 91.6 / 88.1 / 90.6.
 | fda (β=0.01) | 88.3 ± 1.5 | 88.0 ± 1.5 | 96.0 ± 0.4 | ~3.2 min |
 | SUDA v1 | 86.7 ± 1.7 | 86.7 ± 1.8 | 95.4 ± 0.7 | ~10.6 min |
 | **SUDA + IM (v2)** | **92.2 ± 0.8** | **92.1 ± 0.8** | 96.0 ± 0.4 | ~14.7 min |
+| baseline + AdaBN *(post-hoc standard baseline, see below)* | 92.7 ± 0.7 | 92.6 ± 0.6 | 90.4 ± 1.6 (target BN stats) | no extra training |
 
 Per seed: 91.9 / 91.6 / 93.1.
 
-The baseline, FDA and SUDA v1 rows are the v1-phase results above, unchanged.
+The baseline, FDA and SUDA v1 rows are the v1-phase results above, unchanged. The baseline + AdaBN
+row was added on 2026-12-13 as a post-hoc standard baseline; its rules and caveats are in
+[Baseline + AdaBN](#baseline--adabn-post-hoc-standard-baseline-added-2026-12-13).
 
 What the training logs show (no target labels involved):
 
@@ -423,11 +453,9 @@ What the controls show:
       activations through the batch mean and variance. The network can then move target features
       freely, and nothing in the loss constrains how they are classified. The mixed running stats
       only partly correct this offset. The diagnostic does not prove this mechanism.
-    - **Side finding, analysis only.** AdaBN alone on the plain baseline gives 92.3 on fog and
-      92.7 on cloudy, at least as high as v2 (90.1 / 92.2) and C (89.8 / 92.1), with no training.
-      It was not planned as a method, and it was not compared under the same protocol as the
-      other methods. With the target statistics, source-validation accuracy drops (fog 96.2 →
-      44.4), so such a model is only valid for the domain its statistics come from.
+    - **Side finding.** AdaBN alone on the plain baseline is on par with v2 and C. It was then
+      added as a formal post-hoc baseline with fixed rules; see
+      [Baseline + AdaBN](#baseline--adabn-post-hoc-standard-baseline-added-2026-12-13).
 - **The IM loss gives the gain, even without any spectral module.** C vs C0 is +25.8 on fog and
   +5.6 on cloudy. C vs the plain baseline is +11.5 on fog and +1.8 on cloudy.
 - **The spectral modules add nothing measurable once the IM loss is present.** C vs v2 is −0.3
@@ -435,8 +463,92 @@ What the controls show:
   on fog and +1.0 on cloudy. All of these differences are within the seed std.
 - Together with ablations A and B: in this setup the v2 result comes from the IM loss (SHOT,
   Liang et al. 2020), not from the Spectrum Transformer, adversarial training or BatchNorm
-  exposure to the target domain. The same caveats apply to C: the IM loss makes the model
-  overconfident on the target, and C was not checked against the label-free criteria.
+  exposure to the target domain. Like v2, C is overconfident on the target (confidence exceeds
+  accuracy by 2.5–4.4 points, see the calibration table below). C was not checked against the
+  pre-registered label-free criteria.
+
+### Baseline + AdaBN: post-hoc standard baseline (added 2026-12-13)
+
+AdaBN (Li et al. 2016) is a standard unsupervised domain adaptation baseline. It needs no
+training: it re-estimates the BatchNorm statistics of a source-trained model from unlabeled
+target images. It should have been in the comparison from the start.
+
+It is added here **after the fact**. The AdaBN diagnostic of ablation C0 (above) had already shown
+its target accuracy before it became a formal method, so these rows are not a blind result. To
+limit that risk, the rules were fixed before `scripts/eval_adabn.py` was run. They are the
+diagnostic's procedure, unchanged, and contain no tuned parameter:
+
+1. **Only the source-only baseline,** using its existing checkpoints. These were chosen during
+   training by source-validation macro-F1.
+2. **BN statistics only.** Re-estimate all BN running statistics as a cumulative average over all
+   400 unlabeled `target_train` images: eval transform, batches of 32, shuffle seed 0. Only the BN
+   layers are in train mode, and no weight changes.
+3. **Same evaluation as every other method:** `target_test` and `source_val`.
+4. **Nothing else is combined.** AdaBN is not applied to FDA, SUDA v1/v2 or ablation C, and no
+   combination is searched.
+
+Outputs are `runs_adabn_{fog,cloudy}/` (not in git) and `results_adabn_{fog,cloudy}.md`.
+
+| Target | Method | Target Acc (%) | Target Macro-F1 (%) | Source-val Acc (%) | Training |
+|---|---|---|---|---|---|
+| Fog | baseline | 78.3 ± 2.5 | 78.3 ± 2.5 | 96.2 ± 0.0 | ~2.4 min |
+| Fog | **baseline + AdaBN** | **92.3 ± 1.3** | **92.3 ± 1.3** | 44.4 ± 6.6 | none beyond the baseline |
+| Fog | C (baseline + IM loss) | 89.8 ± 2.2 | 89.7 ± 2.3 | 96.7 ± 1.0 | ~4.7 min |
+| Fog | SUDA + IM (v2) | 90.1 ± 1.8 | 90.0 ± 1.9 | 96.0 ± 0.7 | ~15.6 min |
+| Cloudy | baseline | 90.3 ± 0.9 | 90.3 ± 1.0 | 96.2 ± 0.0 | ~2.4 min |
+| Cloudy | **baseline + AdaBN** | **92.7 ± 0.7** | **92.6 ± 0.6** | 90.4 ± 1.6 | none beyond the baseline |
+| Cloudy | C (baseline + IM loss) | 92.1 ± 1.2 | 92.0 ± 1.2 | 97.1 ± 0.4 | ~4.6 min |
+| Cloudy | SUDA + IM (v2) | 92.2 ± 0.8 | 92.1 ± 0.8 | 96.0 ± 0.4 | ~14.7 min |
+
+The baseline + AdaBN source-validation column uses the target statistics, so it shows how much
+the adapted model loses on the source domain.
+
+Per seed, target accuracy for s0 / s1 / s2. AdaBN is listed with its paired difference to v2 and
+to C (same seed):
+
+| | baseline + AdaBN | − v2 | − C |
+|---|---|---|---|
+| Fog | 91.9 / 93.8 / 91.2 | +0.3 / +5.7 / +0.6 | +2.5 / +6.0 / −1.0 |
+| Cloudy | 92.5 / 93.4 / 92.2 | +0.6 / +1.8 / −0.9 | +0.9 / +2.1 / −1.2 |
+
+**Confidence and calibration on the target domain** (`diagnostics/calibration_check.py`, output
+in `diagnostics/out_calibration/`). Raw softmax, T = 1. `target_test` labels are used only to
+measure. Values are means over 3 seeds, with the seed range in brackets:
+
+| Target | Method | Conf − acc on target_test (points) | ECE (15 bins) | Mean conf on unlabeled target_train |
+|---|---|---|---|---|
+| Fog | baseline | −2.1 [−6.2, +2.1] | 0.058 [0.048, 0.065] | 0.768 |
+| Fog | baseline + AdaBN | −1.5 [−3.2, +0.8] | 0.038 [0.032, 0.049] | 0.904 |
+| Fog | C | +3.5 [+2.5, +4.4] | 0.057 [0.053, 0.062] | 0.978 |
+| Fog | v2 | +3.3 [+3.0, +3.6] | 0.048 [0.041, 0.060] | 0.984 |
+| Cloudy | baseline | −3.1 [−6.7, −0.4] | 0.048 [0.034, 0.069] | 0.887 |
+| Cloudy | baseline + AdaBN | −1.3 [−3.5, +0.6] | 0.042 [0.030, 0.053] | 0.912 |
+| Cloudy | C | +3.1 [+2.6, +3.5] | 0.040 [0.039, 0.042] | 0.997 |
+| Cloudy | v2 | +3.3 [+2.8, +3.8] | 0.040 [0.037, 0.046] | 0.994 |
+
+The v2 values match the ones reported in the v2 limitations above, which were measured with
+separate code.
+
+What this shows:
+
+- **AdaBN is on par with v2 and C.** On cloudy all differences are within noise (+0.5 vs v2, +0.6
+  vs C). On fog AdaBN is 2.2 points above v2 and 2.5 above C, and higher than v2 in all three
+  paired seeds. However, two of those three differences are below one point, and the std is
+  1.3–2.2, so with 3 seeds this is weak evidence that AdaBN is better. It is not evidence of a
+  clear margin.
+- **AdaBN is not overconfident; C and v2 are.** AdaBN's confidence is slightly below its
+  accuracy, as the baseline's is. C and v2, which both train with the IM loss, are overconfident
+  by about 3 points in every run. On fog AdaBN also has the lowest ECE. On cloudy the ECE values
+  are similar.
+- **AdaBN gives up the source domain.** With target statistics, source-validation accuracy drops
+  to 44.4 on fog and 90.4 on cloudy. The adapted model is only valid for the domain its
+  statistics were estimated on. Serving both domains would need per-domain statistics and a way
+  to know which domain an image comes from.
+- **Why it works this well here (a hypothesis, not tested):** the fog and cloudy targets are
+  synthetic. Each is a mostly global change of brightness, contrast, colour and haze, applied to
+  the same images as the source. This is the kind of shift that BN statistics correct most
+  directly. Real shifts (viewpoint, background, a different mix of vehicle models) need not
+  behave the same way.
 
 ## Differences from the paper
 
@@ -461,10 +573,11 @@ suda/fourier.py          centred spectra, radial bands, FDA, band mixing, spectr
 suda/models.py           backbones, Spectrum Transformer, discriminator, gradient reversal
 suda/engine.py           training loop for baseline / fda / suda
 suda/data.py, metrics.py datasets, accuracy / macro-F1 / confusion matrix
-scripts/                 build_dataset, train, summarize, run_all, sweep_beta
+scripts/                 build_dataset, train, summarize, run_all, sweep_beta, eval_adabn
 tests/                   unit tests and an end-to-end smoke test
 experiments/             detached launch scripts for the v1 comparison and SUDA + IM (v2)
-diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves, AdaBN)
+diagnostics/             label-free diagnostics (prediction distribution, domain probe, curves, AdaBN),
+                         target calibration check
 serving/                 FastAPI inference service, Dockerfile, temperature calibration
 configs/ablation_*.yaml  ablations A (v1 + IM), B (v1 + adversarial-only ST), C (baseline + IM), C0 (C without IM)
 .github/workflows/ci.yml CI: lint, all tests, linux/amd64 Docker build + smoke run
@@ -497,5 +610,5 @@ test 58 s, docker 2 min 36 s).
 - C. Guo, G. Pleiss, Y. Sun, K. Q. Weinberger. On Calibration of Modern Neural Networks. ICML 2017.
   (Temperature scaling used for the deployed model; see `serving/README.md`.)
 - Y. Li, N. Wang, J. Shi, J. Liu, X. Hou. Revisiting Batch Normalization For Practical Domain Adaptation.
-  arXiv:1603.04779, 2016. (AdaBN, used only as a diagnostic.)
+  arXiv:1603.04779, 2016. (AdaBN: C0 diagnostic and the post-hoc baseline + AdaBN.)
 - C. Sakaridis, D. Dai, L. Van Gool. Semantic Foggy Scene Understanding with Synthetic Data. IJCV 2018.
