@@ -93,12 +93,12 @@ reported in every `metrics.json` (`extra_params`).
 
 ## Data
 
-**Source images.** <!-- TODO: dataset name, download link and license, to be provided -->
-*To be completed: the name, download link and license of the public 10-class vehicle-type
-dataset.* This repository does not distribute any of its images; it only provides the script that
-builds the splits. Place the downloaded images as `data/raw/<class>/*.jpg`, one folder per class
-(SUV, bus, family sedan, fire engine, heavy truck, jeep, minibus, racing car, taxi, truck). The
-results below used 1,600 images, 160 per class; one exact duplicate is dropped by the build script.
+Data: a 10-class vehicle-type image set (1,400 train / 200 test, 160 images per class) that circulates in Chinese ML communities (e.g. Baidu PaddlePaddle/AI Studio course materials). The original author and license could not be determined, so no images are redistributed here. Place the images as data/raw/<class>/ and run scripts/build_dataset.py.
+
+The class folders must be named exactly `SUV`, `bus`, `family sedan`, `fire engine`,
+`heavy truck`, `jeep`, `minibus`, `racing car`, `taxi`, `truck`. The original train/test division
+is not used: all 1,600 images are pooled and re-split as below, and one exact duplicate is dropped
+by the build script.
 
 `scripts/build_dataset.py` turns a folder of class subfolders into four **disjoint** splits,
 stratified per class with a fixed seed:
@@ -580,9 +580,9 @@ What this shows:
 
 ## Differences from the paper
 
-- **Data.** This repository does not use the paper's dataset. It uses a public
-  10-class vehicle-type dataset (see [Data](#data)) with synthetic fog and cloudy target domains
-  built by a documented, seeded script, so anyone can regenerate the exact splits. Numbers are therefore not directly
+- **Data.** This repository does not use the paper's dataset. It uses a 10-class vehicle-type
+  image set (see [Data](#data)) with synthetic fog and cloudy target domains built by a
+  documented, seeded script, so anyone with the same images can regenerate the exact splits. Numbers are therefore not directly
   comparable with the paper's tables.
 - **Implementation details checked by tests.** Band masks are built on *centred* (fftshift-ed)
   spectra, so the "low-frequency" bands really are the lowest frequencies, and source and target
