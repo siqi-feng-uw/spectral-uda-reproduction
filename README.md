@@ -1,4 +1,4 @@
-# SUDA-Vehicle: spectral unsupervised domain adaptation for clear → cloudy vehicle recognition
+# SUDA-Vehicle: spectral unsupervised domain adaptation for clear → fog / cloudy vehicle recognition
 
 This repository is an **independent re-implementation and extension** of the method in
 
@@ -44,6 +44,9 @@ If you use this repository, please cite the paper and Spectral UDA:
 ## Summary of findings
 
 All target numbers below are on synthetic fog / cloudy targets, MobileNetV2, mean over 3 seeds.
+The data differ from the paper's, so these numbers are not directly comparable with the paper's
+tables. On this repository's data, the gain comes from the IM loss, and the spectral modules have
+no measurable effect.
 
 1. **The gain of the modified SUDA (v2) comes from the IM loss (SHOT, Liang et al. 2020); the
    spectral modules have no measurable effect.** The IM loss alone, without any spectral module
@@ -66,7 +69,9 @@ the ablations, and [Baseline + AdaBN](#baseline--adabn-post-hoc-standard-baselin
 ## Task
 
 Train a 10-class vehicle classifier on labeled **clear-weather** images (source) and adapt it to
-**cloudy** images (target) without any target labels.
+synthetic bad-weather images (target) without any target labels. There are two target domains,
+built from the same split: **fog** (a substantial shift, the main setting) and **cloudy** (a weak
+shift, used as a control).
 
 Classes: bus, family sedan, fire engine, heavy truck, jeep, minibus, racing car, SUV, taxi, truck.
 
@@ -88,6 +93,13 @@ reported in every `metrics.json` (`extra_params`).
 
 ## Data
 
+**Source images.** <!-- TODO: dataset name, download link and license, to be provided -->
+*To be completed: the name, download link and license of the public 10-class vehicle-type
+dataset.* This repository does not distribute any of its images; it only provides the script that
+builds the splits. Place the downloaded images as `data/raw/<class>/*.jpg`, one folder per class
+(SUV, bus, family sedan, fire engine, heavy truck, jeep, minibus, racing car, taxi, truck). The
+results below used 1,600 images, 160 per class; one exact duplicate is dropped by the build script.
+
 `scripts/build_dataset.py` turns a folder of class subfolders into four **disjoint** splits,
 stratified per class with a fixed seed:
 
@@ -95,33 +107,49 @@ stratified per class with a fixed seed:
 |---|---|---|---|
 | `source_train` | clear | yes | training |
 | `source_val` | clear | yes | model selection |
-| `target_train` | synthetic cloudy | **no** (flat folder) | unlabeled adaptation |
-| `target_test` | synthetic cloudy | yes | final evaluation only |
+| `target_train` | synthetic fog or cloudy | **no** (flat folder) | unlabeled adaptation |
+| `target_test` | synthetic fog or cloudy | yes | final evaluation only |
 
-The cloudy domain is synthesised with the atmospheric scattering model
+Both target domains are synthesised with the atmospheric scattering model
 `I = J·t + A·(1 − t)`, `t = exp(−k·d)` (as in Foggy Cityscapes) with a vertical depth proxy,
-plus desaturation, dimming and a slight cool tint. Per-image parameters are logged in
+plus desaturation, dimming and a slight cool tint. `--preset fog` uses stronger scattering and
+brighter airlight than `--preset cloudy` (ranges in `suda/weather.py`). Both are built from the
+same seed-0 split, so every image lands in the same split in both datasets. Per-image parameters are logged in
 `meta/weather_params.json`. Target-train labels go to `meta/` for analysis only; the training
 code never reads them.
 
 ## Quick start
 
+Tested with Python 3.9 (macOS, Apple silicon) and Python 3.11 (Linux, CI), PyTorch 2.8.0 /
+torchvision 0.23.0; `requirements-ci.txt` pins the exact versions used by CI.
+
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                                   # ~1 min, runs every method on fake data
+python -m pytest -q                                   # ~1 min, fake data, no downloads
 
-# 1. build the dataset (raw_dir has one folder per class)
-python scripts/build_dataset.py --raw_dir data/raw --out_dir data/processed
+# 1. build both datasets from data/raw/<class>/ (see Data for the source images)
+python scripts/build_dataset.py --raw_dir data/raw --out_dir data/processed                    # cloudy
+python scripts/build_dataset.py --raw_dir data/raw --out_dir data/processed_fog --preset fog   # fog
+# scripts/train.py reads data/processed by default; use --data_dir data/processed_fog for fog.
+# The experiment scripts in experiments/ expect both folders.
 
-# 2. one run
-python scripts/train.py --method suda --backbone mobilenet_v2 --seed 0
+# 2. one run (configs/default.yaml = SUDA + IM, v2)
+python scripts/train.py --method suda --backbone mobilenet_v2 --seed 0 --data_dir data/processed_fog
 
-# 3. full comparison: 3 methods x 3 backbones x 3 seeds, then results.md
+# 3. the reported results (MobileNetV2, fog and cloudy, 3 seeds; run in the background)
+python3 experiments/launch_detached.py experiments/run_mobilenet_v2.sh   # baseline, FDA, SUDA v1
+python3 experiments/launch_detached.py experiments/run_suda_v2.sh        # SUDA + IM (v2)
+python3 experiments/launch_detached.py experiments/run_ablation.sh       # ablations A, B
+python3 experiments/launch_detached.py experiments/run_ablation_c.sh     # ablations C, C0
+python3 scripts/eval_adabn.py                                            # baseline + AdaBN (no training)
+
+# optional: all 3 backbones (3 methods x 3 backbones x 3 seeds; only MobileNetV2 was run here)
 bash scripts/run_all.sh
-
-# 4. FDA beta sensitivity
+# optional: FDA beta sensitivity
 bash scripts/sweep_beta.sh mobilenet_v2
 ```
+
+`launch_detached.py` uses macOS `caffeinate`; on Linux, run the `.sh` scripts directly with `bash`.
 
 Each run writes `runs/<method>_<backbone>_s<seed>/` with `config.json`, `train.log`,
 `history.json`, `metrics.json` (accuracy, macro-F1, per-class recall, confusion matrix),
@@ -553,8 +581,8 @@ What this shows:
 ## Differences from the paper
 
 - **Data.** This repository does not use the paper's dataset. It uses a public
-  10-class vehicle-type dataset with a synthetic cloudy target domain built by a documented,
-  seeded script, so anyone can regenerate the exact splits. Numbers are therefore not directly
+  10-class vehicle-type dataset (see [Data](#data)) with synthetic fog and cloudy target domains
+  built by a documented, seeded script, so anyone can regenerate the exact splits. Numbers are therefore not directly
   comparable with the paper's tables.
 - **Implementation details checked by tests.** Band masks are built on *centred* (fftshift-ed)
   spectra, so the "low-frequency" bands really are the lowest frequencies, and source and target

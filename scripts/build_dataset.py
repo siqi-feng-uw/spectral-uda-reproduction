@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build the clear -> cloudy domain-adaptation dataset.
+"""Build the clear -> synthetic cloudy / fog domain-adaptation dataset (--preset cloudy | fog).
 
-Input: a folder with one subfolder per vehicle class (e.g. the 10-class
-vehicle-type dataset: bus, family_sedan, fire_engine, heavy_truck, jeep,
-minibus, racing_car, suv, taxi, truck).
+Input: a folder with one subfolder per vehicle class. The class names are the
+folder names; the results in README.md used: SUV, bus, family sedan,
+fire engine, heavy truck, jeep, minibus, racing car, taxi, truck.
 
 Each image is assigned to exactly one split, stratified per class, so the
 source and target domains never share an image:
