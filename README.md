@@ -352,10 +352,54 @@ What the ablation shows:
 - Same caveats as v2: the IM loss was added after seeing v1's target results, and it makes the
   model overconfident on the target domain. A was not checked against the pre-registered
   label-free criteria, and it is not deployed.
-- **Planned controls C and C0 (configured, not run yet):** C = baseline + IM loss with no spectral
-  module (`configs/ablation_c_baseline_im.yaml`); C0 = the same mixed source + target batch without
-  the IM loss (`configs/ablation_c0_mixed_batch.yaml`), so BatchNorm seeing target images can be
-  separated from the IM loss itself. Fog and cloudy × 3 seeds each, `experiments/run_ablation_c.sh`.
+
+### Controls without any spectral module: C and C0 (analysis only, run 2026-12-13)
+
+Two more controls separate the IM loss from the side effect of putting target images in the
+training batch. Neither has a Spectrum Transformer, band mixing, spectral jitter or
+discriminator; both use `--method baseline`.
+
+- **C:** source cross-entropy plus the IM loss on the plain unlabeled target images
+  (`configs/ablation_c_baseline_im.yaml`). Source and target images share one batch, so
+  BatchNorm sees both domains in training. The IM weight and ramp are the same as v2's.
+- **C0:** the same mixed batch, but no IM loss (`configs/ablation_c0_mixed_batch.yaml`). The
+  target images only pass through the network, so the only change from the plain baseline is
+  what BatchNorm sees.
+
+Runner: `experiments/run_ablation_c.sh`. Everything else is the same as above: same Mac, data,
+30 epochs, seeds 0–2 and source-validation model selection. Each run took about 4.5–5 min of
+training. This analysis was run after v2 and does not change its result or conclusion.
+
+| Variant | Spectral modules | Target images in batch | IM loss | Fog Acc (%) | Fog Macro-F1 (%) | Cloudy Acc (%) | Cloudy Macro-F1 (%) |
+|---|---|---|---|---|---|---|---|
+| Baseline (source only) | no | no | no | 78.3 ± 2.5 | 78.3 ± 2.5 | 90.3 ± 0.9 | 90.3 ± 1.0 |
+| C0: mixed batch | no | yes | no | 64.0 ± 1.2 | 62.4 ± 1.3 | 86.5 ± 1.6 | 86.4 ± 1.7 |
+| C: mixed batch + IM loss | no | yes | yes | 89.8 ± 2.2 | 89.7 ± 2.3 | 92.1 ± 1.2 | 92.0 ± 1.2 |
+| A: v1 + IM loss | yes | yes | yes | 90.4 ± 0.4 | 90.2 ± 0.5 | 91.1 ± 0.5 | 91.0 ± 0.5 |
+| SUDA + IM (v2) | yes | yes | yes | 90.1 ± 1.8 | 90.0 ± 1.9 | 92.2 ± 0.8 | 92.1 ± 0.8 |
+
+Per seed (target-test accuracy, best epoch by source validation):
+
+| Variant | Fog s0 / s1 / s2 | Cloudy s0 / s1 / s2 |
+|---|---|---|
+| C0 | 63.1 (22) / 65.3 (12) / 63.4 (9) | 84.7 (21) / 87.8 (4) / 86.9 (5) |
+| C | 89.4 (9) / 87.8 (6) / 92.2 (10) | 91.6 (16) / 91.3 (9) / 93.4 (21) |
+
+What the controls show:
+
+- **BatchNorm seeing target images does not explain the gain; on its own it hurts.** C0 is
+  below the source-only baseline on both datasets: fog 64.0 vs 78.3 (−14.3) and cloudy 86.5 vs
+  90.3 (−3.8). Its source-validation accuracy is unchanged (96.7 / 96.5). The cause has not been
+  diagnosed.
+- **The IM loss gives the gain, even without any spectral module.** C vs C0 is +25.8 on fog and
+  +5.6 on cloudy. C vs the plain baseline is +11.5 on fog and +1.8 on cloudy.
+- **The spectral modules add nothing measurable once the IM loss is present.** C vs v2 is −0.3
+  on fog (per seed −2.2 / −0.3 / +1.6) and −0.1 on cloudy (−0.3 / −0.3 / +0.3). C vs A is −0.6
+  on fog and +1.0 on cloudy. All of these differences are within the seed std.
+- Together with ablations A and B: in this setup the v2 result comes from the IM loss (SHOT,
+  Liang et al. 2020), not from the Spectrum Transformer, adversarial training or BatchNorm
+  exposure to the target domain. The same caveats apply to C: the IM loss makes the model
+  overconfident on the target, and C was not checked against the label-free criteria.
 
 ## Differences from the paper
 

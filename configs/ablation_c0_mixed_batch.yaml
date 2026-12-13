@@ -1,4 +1,4 @@
-# Ablation C0 (control for C, not run yet): baseline with the same mixed source + target batch
+# Ablation C0 (control for C, run 2026-12-13; results in README): baseline with the same mixed source + target batch
 # as ablation C, but no IM loss and no spectral module. The target images only pass through
 # the network (no loss on them), so the only change from the plain baseline is that BatchNorm
 # sees both domains in training. C - C0 is then the effect of the IM loss itself.

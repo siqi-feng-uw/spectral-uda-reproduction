@@ -5,7 +5,7 @@
 # C asks whether the IM loss alone, without any spectral component, gives the v2 gain; C0 separates
 # the effect of BatchNorm seeing target images in training from the effect of the IM loss.
 # MobileNetV2, seeds 0,1,2, 30 epochs, fog and cloudy, same settings as the other ablations.
-# Finished runs are skipped. Scheduled to run after 2026-12-11; not run yet.
+# Finished runs are skipped. Run on 2026-12-13 (results in README).
 #   python3 experiments/launch_detached.py experiments/run_ablation_c.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."

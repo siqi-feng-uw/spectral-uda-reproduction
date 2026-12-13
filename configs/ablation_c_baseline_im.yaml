@@ -1,4 +1,4 @@
-# Ablation C (control, not run yet): baseline + IM loss, no spectral module.
+# Ablation C (control, run 2026-12-13; results in README): baseline + IM loss, no spectral module.
 # Run with --method baseline; only the `baseline:` block below is read for this method
 # (the fda/suda blocks are kept so the file has the same layout as the other configs).
 # The IM loss and its ramp match v2 (lambda_im 1.0, warm-up over the first 30% of training),
